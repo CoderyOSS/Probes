@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { z } from "zod";
 import { probes } from "./lib.js";
+import { renderDiagram } from "./diagram.js";
 import packageJson from "../package.json";
 import type {
   CapturedHttpEntry,
@@ -51,6 +52,7 @@ export const TOOL_ARGS: Record<string, unknown> = {
   proof_begin: { test_name: "mcp every-tool" },
   proof_end: {},
   proof_save: {},
+  render_diagram: { app: "app", inbound: [], outbound: [] },
 };
 
 /**
@@ -801,6 +803,33 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
       instance.proof.save();
       return {
         content: [{ type: "text" as const, text: "Proof records written" }],
+      };
+    }
+  );
+
+  server.registerTool(
+    "render_diagram",
+    {
+      description:
+        "Render an ASCII architecture diagram showing an app surrounded by its probe interfaces. Call this before writing E2E test files and embed the result as a block comment at the top of each test file.",
+      inputSchema: {
+        app: z.string().describe("App name shown in the center box"),
+        inbound: z
+          .array(z.string())
+          .describe("Inbound external interfaces (left side, arrows point into app)"),
+        outbound: z
+          .array(z.string())
+          .describe("Outbound external interfaces (right side, arrows point into app)"),
+        internal: z
+          .array(z.string())
+          .optional()
+          .describe("Internal-facing interfaces below the box (DB, queue, filesystem, etc.)"),
+      },
+    },
+    async ({ app, inbound, outbound, internal }) => {
+      const diagram = renderDiagram({ app, inbound, outbound, internal });
+      return {
+        content: [{ type: "text" as const, text: diagram }],
       };
     }
   );

@@ -309,6 +309,7 @@ Every tool calls a method on one shared instance. The `read` tool reads capture 
 | `proof_begin` | test_name | Start a proof section. |
 | `proof_end` | — | End the current proof section. |
 | `proof_save` | — | Write the proof records to markdown. |
+| `render_diagram` | app, inbound, outbound, internal? | Render an ASCII architecture diagram of the app and its probe interfaces. |
 
 ## License
 
