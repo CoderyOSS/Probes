@@ -3,3 +3,4 @@ dist/
 *.db
 test-fixture/
 __tmp_lib_test__/
+data/
