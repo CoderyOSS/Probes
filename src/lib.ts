@@ -66,7 +66,7 @@ class ProbesInstanceImpl implements ProbesInstance {
     if (!this.httpImpl) throw new Error("HTTP interface not configured");
     return {
       send: (p) => this.httpImpl!.send(p),
-      put: (p) => this.httpImpl!.put(p),
+      fixture: (p) => this.httpImpl!.fixture(p),
       read: () => this.httpImpl!.read(),
       watch: (p) => this.httpImpl!.watch(p),
       reset: () => this.httpImpl!.reset(),
@@ -77,7 +77,7 @@ class ProbesInstanceImpl implements ProbesInstance {
   get sql(): ProbesInstance["sql"] {
     if (!this.sqlImpl) throw new Error("SQL interface not configured");
     return {
-      put: (p) => this.sqlImpl!.put(p),
+      fixture: (p) => this.sqlImpl!.fixture(p),
       read: (p) => this.sqlImpl!.read(p),
       clear: (p) => this.sqlImpl!.clear(p),
     };
@@ -86,7 +86,7 @@ class ProbesInstanceImpl implements ProbesInstance {
   get fs(): ProbesInstance["fs"] {
     if (!this.fsImpl) throw new Error("FS interface not configured");
     return {
-      put: (p) => this.fsImpl!.put(p),
+      fixture: (p) => this.fsImpl!.fixture(p),
       read: (p) => this.fsImpl!.read(p),
       watch: (p) => this.fsImpl!.watch(p),
       reset: (p) => this.fsImpl!.reset(p),
@@ -121,7 +121,6 @@ class ProbesInstanceImpl implements ProbesInstance {
     if (!this.unixImpl) throw new Error("Unix interface not configured");
     return {
       send: (p) => this.unixImpl!.send(p),
-      send_json: (p) => this.unixImpl!.send_json(p),
       watch: (p) => this.unixImpl!.watch(p),
       use: (factory) => this.unixImpl!.use(factory),
     };
@@ -262,25 +261,10 @@ async function autoInit(): Promise<void> {
   process.on("beforeExit", saveAndCleanup);
 }
 
-export function probesSession(config: ProbesConfig): Promise<ProbesInstance> {
-  return Promise.resolve(initManual(config));
-}
-
-async function initManual(config: ProbesConfig): Promise<ProbesInstance> {
-  const instance = new ProbesInstanceImpl(config);
-  await instance.init();
-  _instance = instance;
-  const save = () => {
-    if (_instance) _instance.proof.save();
-  };
-  process.on("exit", save);
-  process.on("beforeExit", save);
-  return instance;
-}
-
 /**
- * Global lazy proxy — auto-inits from probes.yml, auto-saves proof records.
- * Use this in all test files: `import { p } from "@codery/probes"`
+ * @description Global lazy proxy for the Probes E2E testing framework.
+ * Auto-discovers probes.yml from current directory upward, auto-initializes,
+ * and auto-saves proof records on process exit. Use this in all test files.
  */
 export const p: ProbesInstance = new Proxy({} as ProbesInstance, {
   get(_target, key) {
@@ -302,63 +286,14 @@ export { loadConfig, findConfigFile } from "./config";
 export type { ProbesConfig, ProbesInstance } from "./interfaces/types";
 
 /**
- * Creates an isolated ProbesInstance WITHOUT auto-save.
- * For standalone scripts only — you MUST call `.proof.save()` manually.
- * For test suites, use the `p` export instead.
+ * @description Test-only factory for creating isolated ProbesInstances.
+ * Creates an instance WITHOUT auto-save — you MUST call `.proof.save()` manually.
+ * NOT for use in production test suites — use the `p` export instead.
+ * @internal
  */
 export async function probes(config: Partial<ProbesConfig>): Promise<ProbesInstance> {
-  const validated = validateConfig(config);
-  const instance = new ProbesInstanceImpl(validated);
-  await instance.init();
-  return instance;
-}
-
-export function group(config: Partial<ProbesConfig>): ProbesGroup {
-  const validated = validateConfig(config);
-  let instance: ProbesInstanceImpl | null = null;
-  let consumers = 0;
-  let closed = false;
-  const teardownHooks: (() => Promise<void>)[] = [];
-
-  return {
-    async attach() {
-      if (closed) {
-        instance = new ProbesInstanceImpl(validated);
-        await instance.init();
-        closed = false;
-      }
-      if (!instance) {
-        instance = new ProbesInstanceImpl(validated);
-        await instance.init();
-      }
-      consumers++;
-      return instance;
-    },
-
-    async detach() {
-      consumers = Math.max(0, consumers - 1);
-      if (consumers > 0) return;
-
-      for (const hook of teardownHooks) {
-        try { await hook(); } catch (e) { console.error("probes group teardown hook failed:", e); }
-      }
-      teardownHooks.length = 0;
-
-      if (instance) {
-        await instance.close();
-        instance = null;
-      }
-      closed = true;
-    },
-
-    onTeardown(fn: () => Promise<void>) {
-      teardownHooks.push(fn);
-    },
-  };
-}
-
-export interface ProbesGroup {
-  attach(): Promise<ProbesInstance>;
-  detach(): Promise<void>;
-  onTeardown(fn: () => Promise<void>): void;
+	const validated = validateConfig(config);
+	const instance = new ProbesInstanceImpl(validated);
+	await instance.init();
+	return instance;
 }

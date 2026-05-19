@@ -12,7 +12,7 @@ import type { FsConfig } from "./types";
 import type { RecordBuffer } from "./record";
 
 export interface FsActions {
-  put: (params: { path: string; content: string }) => Promise<void>;
+  fixture: (params: { path: string; content: string }) => Promise<void>;
   read: (params: { path: string }) => Promise<string>;
   watch: (params: { path: string; timeout_ms?: number }) => Promise<string>;
   reset: (params?: { path?: string }) => Promise<void>;
@@ -27,6 +27,10 @@ function safePath(root: string, relativePath: string): string {
   return normalized;
 }
 
+/**
+ * @description Create filesystem interface for sandboxed file operations.
+ * All operations are constrained to the configured root directory path.
+ */
 export function createFsInterface(config: FsConfig, _record?: RecordBuffer): FsActions {
   const root = resolve(config.root);
 
@@ -39,7 +43,7 @@ export function createFsInterface(config: FsConfig, _record?: RecordBuffer): FsA
   }
 
   return {
-    async put({ path, content }) {
+    async fixture({ path, content }) {
       const fullPath = safePath(root, path);
       mkdirSync(dirname(fullPath), { recursive: true });
       writeFileSync(fullPath, content, "utf8");

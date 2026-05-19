@@ -13,12 +13,15 @@ interface TargetState {
 }
 
 export interface UnixActions<In = string, Out = string> {
-  send: (params: { data: In; path?: string; timeout_ms?: number }) => Promise<Out>;
-  send_json: (params: { data: unknown; path?: string; timeout_ms?: number }) => Promise<unknown>;
+  send: (params: { data: In | unknown; path?: string; timeout_ms?: number }) => Promise<Out | unknown>;
   watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedUnixData>;
   close: () => void;
 }
 
+/**
+ * @description Create Unix socket interface for client and server modes.
+ * Client mode sends requests with auto JSON detection. Server mode captures incoming data.
+ */
 export function createUnixInterface(config: {
   client?: UnixClientConfig;
   server?: UnixServerConfig;
@@ -86,16 +89,19 @@ export function createUnixInterface(config: {
         throw new Error("Unix path not provided and no client path configured");
       }
 
+      const payload = typeof data === "object" ? JSON.stringify(data) + "\n" : String(data);
+      const isJsonRequest = typeof data === "object";
+
       record?.push({
         kind: "send",
         time: new Date().toISOString(),
         interface: "unix",
         action: "send",
         path: targetPath,
-        data,
+        data: payload.slice(0, 200),
       });
 
-      return new Promise<string>((resolve, reject) => {
+      return new Promise<string | unknown>((resolve, reject) => {
         const timer = setTimeout(() => {
           record?.push({
             kind: "response",
@@ -113,7 +119,7 @@ export function createUnixInterface(config: {
             unix: targetPath,
             socket: {
               open(socket) {
-                socket.write(Buffer.from(data));
+                socket.write(Buffer.from(payload));
               },
               data(_socket, incoming) {
                 chunks.push(Buffer.from(incoming));
@@ -125,9 +131,17 @@ export function createUnixInterface(config: {
                   kind: "response",
                   time: new Date().toISOString(),
                   interface: "unix",
-                  raw,
+                  raw: raw.slice(0, 300),
                 });
-                resolve(raw);
+                if (isJsonRequest) {
+                  try {
+                    resolve(JSON.parse(raw));
+                  } catch {
+                    resolve(raw);
+                  }
+                } else {
+                  resolve(raw);
+                }
               },
               error(_socket, err) {
                 clearTimeout(timer);
@@ -152,20 +166,6 @@ export function createUnixInterface(config: {
           reject(new Error(`Unix connect failed: ${err.message}`));
         }
       });
-    },
-
-    async send_json({ data, path, timeout_ms = 30000 }) {
-      const raw = await this.send({
-        data: JSON.stringify(data) + "\n",
-        path,
-        timeout_ms,
-      });
-      if (!raw) return null;
-      try {
-        return JSON.parse(raw);
-      } catch {
-        return raw;
-      }
     },
 
     watch({
@@ -247,9 +247,6 @@ export function createUnixInterface(config: {
         send: adapted.send
           ? (p) => adapted.send!(p)
           : (p) => self.send(p as any) as any,
-        send_json: adapted.send_json
-          ? (p) => adapted.send_json!(p)
-          : (p) => self.send_json(p),
         watch: adapted.watch
           ? (p) => adapted.watch!(p)
           : (p) => self.watch(p),

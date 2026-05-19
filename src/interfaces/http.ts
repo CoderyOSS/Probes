@@ -9,7 +9,7 @@ export interface HttpActions {
     headers?: Record<string, string>;
     body?: unknown;
   }) => Promise<HttpResponse>;
-  put: (params: {
+  fixture: (params: {
     status: number;
     headers?: Record<string, string>;
     body?: unknown;
@@ -20,6 +20,10 @@ export interface HttpActions {
   close: () => void;
 }
 
+/**
+ * @description Create HTTP interface for sending requests and mocking server responses.
+ * Client mode sends requests to app under test. Server mode captures incoming requests.
+ */
 export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): HttpActions {
   const buffer = new RequestBuffer();
   let stagedResponse: {
@@ -158,7 +162,7 @@ export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): 
       };
     },
 
-    async put({ status, headers, body }) {
+    async fixture({ status, headers, body }) {
       stagedResponse = {
         status,
         headers: headers ?? {},
@@ -168,7 +172,7 @@ export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): 
         kind: "send",
         time: new Date().toISOString(),
         interface: "http",
-        action: "put",
+        action: "fixture",
         data: typeof body === "string" ? body : JSON.stringify(body ?? null),
       });
     },
@@ -218,9 +222,9 @@ export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): 
         send: adapter.send
           ? (p) => adapter.send!(p)
           : (p) => self.send(p),
-        put: adapter.put
-          ? (p) => adapter.put!(p)
-          : (p) => self.put(p),
+        fixture: adapter.fixture
+          ? (p) => adapter.fixture!(p)
+          : (p) => self.fixture(p),
         read: adapter.read
           ? () => adapter.read!()
           : () => self.read(),

@@ -20,6 +20,10 @@ interface TargetState {
   buffered: CapturedWsMessage | null;
 }
 
+/**
+ * @description Create WebSocket server interface for mocking WebSocket servers.
+ * Each target listens on a configured port and captures incoming WebSocket connections.
+ */
 export function createWsServerInterface(targets: WsServerTargetConfig[], _record?: RecordBuffer): WsServerActions {
   const targetMap = new Map<string, TargetState>();
 

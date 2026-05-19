@@ -21,6 +21,10 @@ interface TargetState {
   buffered: CapturedTcpData | null;
 }
 
+/**
+ * @description Create TCP interface for mocking TCP servers.
+ * Each target listens on a configured port and captures incoming data.
+ */
 export function createTcpInterface(targets: TcpTargetConfig[], _record?: RecordBuffer): TcpActions {
   const targetMap = new Map<string, TargetState>();
 

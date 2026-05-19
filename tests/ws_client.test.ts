@@ -31,8 +31,10 @@ describe("WS client interface", () => {
     });
 
     p = await probes({
-      ws: {
-        client: [{ name: "mock_server", url: `ws://127.0.0.1:${MOCK_WS_PORT}` }],
+      interfaces: {
+        ws: {
+          client: [{ name: "mock_server", url: `ws://127.0.0.1:${MOCK_WS_PORT}` }],
+        },
       },
     });
 

@@ -91,7 +91,7 @@ describe("http server mode", () => {
     });
 
     try {
-      await http.put({ status: 200, body: "ok" });
+      await http.fixture({ status: 200, body: "ok" });
 
       await fetch("http://localhost:19879/test-path", {
         method: "POST",
@@ -115,7 +115,7 @@ describe("http server mode", () => {
     });
 
     try {
-      await http.put({
+      await http.fixture({
         status: 418,
         headers: { "x-teapot": "yes" },
         body: { message: "I'm a teapot" },
@@ -150,7 +150,7 @@ describe("http server mode", () => {
     });
 
     try {
-      await http.put({ status: 200, body: "ok" });
+      await http.fixture({ status: 200, body: "ok" });
 
       const watchPromise = http.watch({ timeout_ms: 3000 });
 
@@ -170,7 +170,7 @@ describe("http server mode", () => {
     });
 
     try {
-      await http.put({ status: 200, body: "ok" });
+      await http.fixture({ status: 200, body: "ok" });
       await fetch("http://localhost:19883/first");
       await http.reset();
 

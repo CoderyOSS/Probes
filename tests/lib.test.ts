@@ -21,11 +21,11 @@ describe("probes() factory", () => {
   it("creates instance with sql only", async () => {
     const p = track(
       await probes({
-        sql: { path: "./__tmp_lib_test__/test.db" },
+        interfaces: { sql: { path: "./__tmp_lib_test__/test.db" } },
       })
     );
 
-    await p.sql.put({
+    await p.sql.fixture({
       table: "items",
       rows: [{ id: 1, name: "widget" }],
       force_schema: true,
@@ -45,7 +45,7 @@ describe("probes() factory", () => {
     try {
       const p = track(
         await probes({
-          http: { client: { base_url: "http://localhost:29876" } },
+          interfaces: { http: { client: { base_url: "http://localhost:29876" } } },
         })
       );
 
@@ -60,11 +60,11 @@ describe("probes() factory", () => {
   it("creates instance with fs only", async () => {
     const p = track(
       await probes({
-        fs: { root: "./__tmp_lib_test__/fs-root" },
+        interfaces: { fs: { root: "./__tmp_lib_test__/fs-root" } },
       })
     );
 
-    await p.fs.put({ path: "test.txt", content: "hello" });
+    await p.fs.fixture({ path: "test.txt", content: "hello" });
     const content = await p.fs.read({ path: "test.txt" });
     expect(content).toBe("hello");
   });
@@ -72,12 +72,12 @@ describe("probes() factory", () => {
   it("configure merges new config", async () => {
     const p = track(
       await probes({
-        sql: { path: "./__tmp_lib_test__/before.db" },
+        interfaces: { sql: { path: "./__tmp_lib_test__/before.db" } },
       })
     );
 
     const updated = await p.configure({
-      sql: { path: "./__tmp_lib_test__/after.db" },
+      interfaces: { sql: { path: "./__tmp_lib_test__/after.db" } },
     });
 
     expect(updated.interfaces?.sql?.path).toBe("./__tmp_lib_test__/after.db");
@@ -91,7 +91,7 @@ describe("probes() factory", () => {
   it("creates instance with tcp only", async () => {
     const p = track(
       await probes({
-        tcp: [{ name: "test_tcp", port: 29877 }],
+        interfaces: { tcp: [{ name: "test_tcp", port: 29877 }] },
       })
     );
 

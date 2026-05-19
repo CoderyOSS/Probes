@@ -31,7 +31,7 @@ describe("unix client mode", () => {
   it("sends data and receives response", async () => {
     const server = makeServerAck(CLIENT_PATH);
     try {
-      const p = await probes({ unix: { client: { path: CLIENT_PATH } } });
+      const p = await probes({ interfaces: { unix: { client: { path: CLIENT_PATH } } } });
       try {
         const res = await p.unix.send({ data: "hello" });
         expect(res).toBe("ack:hello");
@@ -47,7 +47,7 @@ describe("unix client mode", () => {
     const server = makeServerAck("/tmp/override.sock");
     cleanupPaths.push("/tmp/override.sock");
     try {
-      const p = await probes({ unix: { client: { path: CLIENT_PATH } } });
+      const p = await probes({ interfaces: { unix: { client: { path: CLIENT_PATH } } } });
       try {
         const res = await p.unix.send({ data: "overridden", path: "/tmp/override.sock" });
         expect(res).toBe("ack:overridden");
@@ -60,7 +60,7 @@ describe("unix client mode", () => {
   });
 
   it("throws when no path configured or provided", async () => {
-    const p = await probes({ unix: { server: [{ name: "test", path: SERVER_PATH }] } });
+    const p = await probes({ interfaces: { unix: { server: [{ name: "test", path: SERVER_PATH }] } } });
     try {
       await expect(p.unix.send({ data: "test" })).rejects.toThrow(
         /path not provided/
@@ -70,7 +70,7 @@ describe("unix client mode", () => {
     }
   });
 
-  it("send_json encodes and decodes JSON", async () => {
+  it("send encodes and decodes JSON automatically", async () => {
     const server = Bun.listen({
       unix: CLIENT_PATH,
       socket: {
@@ -84,9 +84,9 @@ describe("unix client mode", () => {
       },
     });
     try {
-      const p = await probes({ unix: { client: { path: CLIENT_PATH } } });
+      const p = await probes({ interfaces: { unix: { client: { path: CLIENT_PATH } } } });
       try {
-        const res = await p.unix.send_json({ data: { value: 21 } });
+        const res = await p.unix.send({ data: { value: 21 } });
         expect(res).toEqual({ result: 42 });
       } finally {
         await p.close();
@@ -108,7 +108,7 @@ describe("unix client mode", () => {
       },
     });
     try {
-      const p = await probes({ unix: { client: { path: "/tmp/unresponsive.sock", timeout_ms: 500 } } });
+      const p = await probes({ interfaces: { unix: { client: { path: "/tmp/unresponsive.sock", timeout_ms: 500 } } } });
       try {
         await expect(p.unix.send({ data: "test", timeout_ms: 100 })).rejects.toThrow(
           /timeout|connect|error/i
@@ -126,7 +126,7 @@ describe("unix server mode", () => {
   it("watch captures incoming data", async () => {
     cleanupPaths.push(SERVER_PATH);
     const p = await probes({
-      unix: { server: [{ name: "test-unix", path: SERVER_PATH }] },
+      interfaces: { unix: { server: [{ name: "test-unix", path: SERVER_PATH }] } },
     });
     try {
       const watchPromise = (async () => {
@@ -161,7 +161,7 @@ describe("unix server mode", () => {
   it("watch buffers data when no watcher waiting", async () => {
     cleanupPaths.push(SERVER_PATH);
     const p = await probes({
-      unix: { server: [{ name: "buf-test", path: SERVER_PATH }] },
+      interfaces: { unix: { server: [{ name: "buf-test", path: SERVER_PATH }] } },
     });
     try {
       await Bun.connect({
@@ -190,7 +190,7 @@ describe("unix server mode", () => {
 
   it("throws for unknown target", async () => {
     const p = await probes({
-      unix: { server: [{ name: "only", path: SERVER_PATH }] },
+      interfaces: { unix: { server: [{ name: "only", path: SERVER_PATH }] } },
     });
     try {
       expect(() => p.unix.watch({ target: "nonexistent" })).toThrow(
@@ -204,11 +204,13 @@ describe("unix server mode", () => {
   it("server target names must be unique", async () => {
     await expect(
       probes({
-        unix: {
-          server: [
-            { name: "dup", path: "/tmp/a.sock" },
-            { name: "dup", path: "/tmp/b.sock" },
-          ],
+        interfaces: {
+          unix: {
+            server: [
+              { name: "dup", path: "/tmp/a.sock" },
+              { name: "dup", path: "/tmp/b.sock" },
+            ],
+          },
         },
       })
     ).rejects.toThrow(/unique/i);
@@ -217,7 +219,7 @@ describe("unix server mode", () => {
   it("cleans up socket path on close", async () => {
     cleanupPaths.push(SERVER_PATH);
     const p = await probes({
-      unix: { server: [{ name: "cleanup", path: SERVER_PATH }] },
+      interfaces: { unix: { server: [{ name: "cleanup", path: SERVER_PATH }] } },
     });
     expect(existsSync(SERVER_PATH)).toBe(true);
     await p.close();

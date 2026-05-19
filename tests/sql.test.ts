@@ -23,7 +23,7 @@ function makeSql(config?: Partial<SqlConfig>) {
 describe("sql.put", () => {
   it("creates table and inserts rows with force_schema", async () => {
     const sql = makeSql();
-    await sql.put({
+    await sql.fixture({
       table: "users",
       rows: [{ id: 1, name: "Alice", email: "a@b.com" }],
       force_schema: true,
@@ -37,13 +37,13 @@ describe("sql.put", () => {
 
   it("inserts into existing table without force_schema", async () => {
     const sql = makeSql();
-    await sql.put({
+    await sql.fixture({
       table: "users",
       rows: [{ id: 1, name: "Alice" }],
       force_schema: true,
     });
 
-    await sql.put({
+    await sql.fixture({
       table: "users",
       rows: [{ id: 2, name: "Bob" }],
     });
@@ -54,12 +54,12 @@ describe("sql.put", () => {
 
   it("replaces table data when force_schema used repeatedly", async () => {
     const sql = makeSql();
-    await sql.put({
+    await sql.fixture({
       table: "users",
       rows: [{ id: 1, name: "Alice" }],
       force_schema: true,
     });
-    await sql.put({
+    await sql.fixture({
       table: "users",
       rows: [
         { id: 2, name: "Bob" },
@@ -76,7 +76,7 @@ describe("sql.put", () => {
   it("throws on missing table without force_schema", async () => {
     const sql = makeSql();
     expect(
-      sql.put({ table: "ghost", rows: [{ id: 1 }] })
+      sql.fixture({ table: "ghost", rows: [{ id: 1 }] })
     ).rejects.toThrow("does not exist");
   });
 
@@ -87,7 +87,7 @@ describe("sql.put", () => {
       "users:\n  - { id: 1, name: Alice }\nposts:\n  - { id: 1, title: Hello, user_id: 1 }\n",
     );
 
-    await sql.put({ file: join(DB_DIR, "fixture.yaml"), force_schema: true });
+    await sql.fixture({ file: join(DB_DIR, "fixture.yaml"), force_schema: true });
 
     const users = await sql.read({ table: "users" });
     expect(users).toHaveLength(1);
@@ -97,13 +97,13 @@ describe("sql.put", () => {
 
   it("loads fixture from file into existing table without force_schema", async () => {
     const sql = makeSql();
-    await sql.put({ table: "users", rows: [{ id: 1, name: "Alice" }], force_schema: true });
+    await sql.fixture({ table: "users", rows: [{ id: 1, name: "Alice" }], force_schema: true });
     writeFileSync(
       join(DB_DIR, "fixture.yaml"),
       "users:\n  - { id: 2, name: Bob }\n",
     );
 
-    await sql.put({ file: join(DB_DIR, "fixture.yaml") });
+    await sql.fixture({ file: join(DB_DIR, "fixture.yaml") });
 
     const users = await sql.read({ table: "users" });
     expect(users).toHaveLength(2);
@@ -112,25 +112,25 @@ describe("sql.put", () => {
   it("throws when both file and table/rows provided", async () => {
     const sql = makeSql();
     expect(
-      sql.put({ file: "x.yaml", table: "users", rows: [] } as any)
+      sql.fixture({ file: "x.yaml", table: "users", rows: [] } as any)
     ).rejects.toThrow("not both");
   });
 
   it("throws when neither file nor table/rows provided", async () => {
     const sql = makeSql();
     expect(
-      sql.put({} as any)
+      sql.fixture({} as any)
     ).rejects.toThrow("Provide 'file' or 'table' with 'rows'");
   });
 
   it("handles multiple tables independently", async () => {
     const sql = makeSql();
-    await sql.put({
+    await sql.fixture({
       table: "users",
       rows: [{ id: 1, name: "Alice" }],
       force_schema: true,
     });
-    await sql.put({
+    await sql.fixture({
       table: "posts",
       rows: [{ id: 1, title: "Hello", user_id: 1 }],
       force_schema: true,
@@ -146,7 +146,7 @@ describe("sql.put", () => {
 describe("sql.read", () => {
   it("reads with where filter", async () => {
     const sql = makeSql();
-    await sql.put({
+    await sql.fixture({
       table: "users",
       rows: [
         { id: 1, name: "Alice", active: 1 },
@@ -162,7 +162,7 @@ describe("sql.read", () => {
 
   it("reads with order_by", async () => {
     const sql = makeSql();
-    await sql.put({
+    await sql.fixture({
       table: "users",
       rows: [
         { id: 3, name: "Carol" },
@@ -178,7 +178,7 @@ describe("sql.read", () => {
 
   it("reads with limit", async () => {
     const sql = makeSql();
-    await sql.put({
+    await sql.fixture({
       table: "users",
       rows: [
         { id: 1, name: "Alice" },
@@ -196,8 +196,8 @@ describe("sql.read", () => {
 describe("sql.clear", () => {
   it("clears specific table", async () => {
     const sql = makeSql();
-    await sql.put({ table: "users", rows: [{ id: 1, name: "Alice" }], force_schema: true });
-    await sql.put({ table: "posts", rows: [{ id: 1, title: "Hello" }], force_schema: true });
+    await sql.fixture({ table: "users", rows: [{ id: 1, name: "Alice" }], force_schema: true });
+    await sql.fixture({ table: "posts", rows: [{ id: 1, title: "Hello" }], force_schema: true });
 
     await sql.clear({ table: "users" });
 
@@ -209,8 +209,8 @@ describe("sql.clear", () => {
 
   it("clears all tables", async () => {
     const sql = makeSql();
-    await sql.put({ table: "users", rows: [{ id: 1, name: "Alice" }], force_schema: true });
-    await sql.put({ table: "posts", rows: [{ id: 1, title: "Hello" }], force_schema: true });
+    await sql.fixture({ table: "users", rows: [{ id: 1, name: "Alice" }], force_schema: true });
+    await sql.fixture({ table: "posts", rows: [{ id: 1, title: "Hello" }], force_schema: true });
 
     await sql.clear({ all: true });
 
@@ -222,7 +222,7 @@ describe("sql.clear", () => {
 
   it("clears seeded tables by default", async () => {
     const sql = makeSql();
-    await sql.put({ table: "users", rows: [{ id: 1, name: "Alice" }], force_schema: true });
+    await sql.fixture({ table: "users", rows: [{ id: 1, name: "Alice" }], force_schema: true });
 
     await sql.clear();
 
@@ -232,7 +232,7 @@ describe("sql.clear", () => {
 
   it("read returns data after put, empty after clear", async () => {
     const sql = makeSql();
-    await sql.put({ table: "items", rows: [{ id: 1, name: "widget" }], force_schema: true });
+    await sql.fixture({ table: "items", rows: [{ id: 1, name: "widget" }], force_schema: true });
 
     const afterPut = await sql.read({ table: "items" });
     expect(afterPut).toHaveLength(1);

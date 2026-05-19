@@ -25,7 +25,7 @@ describe("probes.proof", () => {
       proof: { output },
     });
 
-    await p.sql.put({ table: "items", rows: [{ id: 1, name: "widget" }], force_schema: true });
+    await p.sql.fixture({ table: "items", rows: [{ id: 1, name: "widget" }], force_schema: true });
     await p.sql.read({ table: "items" });
     p.proof.save();
     await p.close();
@@ -69,7 +69,7 @@ describe("probes.proof", () => {
       proof: { output },
     });
 
-    await p.sql.put({ table: "t", rows: [{ x: 1 }], force_schema: true });
+    await p.sql.fixture({ table: "t", rows: [{ x: 1 }], force_schema: true });
     await p.sql.read({ table: "t" });
     p.proof.save();
     await p.close();
@@ -85,8 +85,8 @@ describe("probes.proof", () => {
       proof: { output },
     });
 
-    await p.sql.put({ table: "first", rows: [{ v: 1 }], force_schema: true });
-    await p.sql.put({ table: "second", rows: [{ v: 2 }], force_schema: true });
+    await p.sql.fixture({ table: "first", rows: [{ v: 1 }], force_schema: true });
+    await p.sql.fixture({ table: "second", rows: [{ v: 2 }], force_schema: true });
     p.proof.save();
     await p.close();
 
@@ -101,14 +101,14 @@ describe("probes.proof", () => {
     });
 
     p.proof.begin("test one");
-    await p.sql.put({ table: "t1", rows: [{ x: 1 }], force_schema: true });
+    await p.sql.fixture({ table: "t1", rows: [{ x: 1 }], force_schema: true });
     p.proof.end();
 
     p.proof.begin("test two");
-    await p.sql.put({ table: "t2", rows: [{ y: 2 }], force_schema: true });
+    await p.sql.fixture({ table: "t2", rows: [{ y: 2 }], force_schema: true });
     p.proof.end();
 
-    await p.sql.put({ table: "t3", rows: [{ z: 3 }], force_schema: true });
+    await p.sql.fixture({ table: "t3", rows: [{ z: 3 }], force_schema: true });
 
     p.proof.save();
     await p.close();
@@ -126,7 +126,7 @@ describe("probes.proof", () => {
       proof: { output },
     });
 
-    await p.sql.put({ table: "t", rows: [{ v: 1 }], force_schema: true });
+    await p.sql.fixture({ table: "t", rows: [{ v: 1 }], force_schema: true });
     p.proof.save();
     await p.close();
 

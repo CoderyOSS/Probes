@@ -15,6 +15,10 @@ export interface RecordActions {
 
 type TaggedEvent = { event: RecordEvent; section: string | null };
 
+/**
+ * @description Create proof record interface for capturing test events and writing markdown.
+ * Provides begin/end for section grouping and save for markdown output.
+ */
 export function createRecordInterface(config: ProofConfig): RecordActions {
   const events: TaggedEvent[] = [];
   let currentSection: string | null = null;

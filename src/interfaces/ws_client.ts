@@ -21,6 +21,10 @@ interface TargetState {
   buffered: CapturedWsMessage | null;
 }
 
+/**
+ * @description Create WebSocket client interface for connecting to external WebSocket servers.
+ * Connects to configured URLs on init and provides send/watch capabilities.
+ */
 export async function createWsClientInterface(targets: WsClientTargetConfig[], _record?: RecordBuffer): Promise<WsClientActions> {
   const targetMap = new Map<string, TargetState>();
 

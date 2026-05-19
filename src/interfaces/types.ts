@@ -147,8 +147,7 @@ export interface HttpResponse {
 }
 
 export interface UnixActions<In = string, Out = string> {
-  send: (params: { data: In; path?: string; timeout_ms?: number }) => Promise<Out>;
-  send_json: (params: { data: unknown; path?: string; timeout_ms?: number }) => Promise<unknown>;
+  send: (params: { data: In | unknown; path?: string; timeout_ms?: number }) => Promise<Out | unknown>;
   watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedUnixData>;
   close: () => void;
 }
@@ -161,7 +160,7 @@ export interface ProbesInstance {
       headers?: Record<string, string>;
       body?: unknown;
     }) => Promise<HttpResponse>;
-    put: (params: {
+    fixture: (params: {
       status: number;
       headers?: Record<string, string>;
       body?: unknown;
@@ -172,7 +171,7 @@ export interface ProbesInstance {
     use: <In, Out>(adapter: Partial<ProbesInstance["http"]>) => ProbesInstance["http"];
   };
   sql: {
-    put: (params: { file: string } | { file: string; force_schema: boolean }
+    fixture: (params: { file: string } | { file: string; force_schema: boolean }
       | { table: string; rows: Record<string, unknown>[] }
       | { table: string; rows: Record<string, unknown>[]; force_schema: boolean }
     ) => Promise<void>;
@@ -185,7 +184,7 @@ export interface ProbesInstance {
     clear: (params?: { table?: string; all?: boolean }) => Promise<void>;
   };
   fs: {
-    put: (params: { path: string; content: string }) => Promise<void>;
+    fixture: (params: { path: string; content: string }) => Promise<void>;
     read: (params: { path: string }) => Promise<string>;
     watch: (params: { path: string; timeout_ms?: number }) => Promise<string>;
     reset: (params?: { path?: string }) => Promise<void>;
@@ -207,8 +206,7 @@ export interface ProbesInstance {
     };
   };
   unix: {
-    send: (params: { data: string; path?: string; timeout_ms?: number }) => Promise<string>;
-    send_json: (params: { data: unknown; path?: string; timeout_ms?: number }) => Promise<unknown>;
+    send: (params: { data: string | unknown; path?: string; timeout_ms?: number }) => Promise<string | unknown>;
     watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedUnixData>;
     use: <In, Out>(factory: (raw: UnixActions<string, string>) => Partial<UnixActions<In, Out>>) => UnixActions<In, Out>;
   };

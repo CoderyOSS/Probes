@@ -8,7 +8,7 @@ let p: ProbesInstance;
 describe("WS server interface", () => {
   beforeAll(async () => {
     p = await probes({
-      ws: { server: [{ name: "test_ws", port: WS_PORT }] },
+      interfaces: { ws: { server: [{ name: "test_ws", port: WS_PORT }] } },
     });
   });
 

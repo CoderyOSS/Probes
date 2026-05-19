@@ -20,7 +20,7 @@ function makeFs(config?: Partial<FsConfig>) {
 describe("fs.put", () => {
   it("writes file content", async () => {
     const fs = makeFs();
-    await fs.put({ path: "hello.txt", content: "Hello, World!" });
+    await fs.fixture({ path: "hello.txt", content: "Hello, World!" });
 
     const content = await fs.read({ path: "hello.txt" });
     expect(content).toBe("Hello, World!");
@@ -28,7 +28,7 @@ describe("fs.put", () => {
 
   it("creates parent directories", async () => {
     const fs = makeFs();
-    await fs.put({
+    await fs.fixture({
       path: "deep/nested/dir/file.txt",
       content: "deep",
     });
@@ -39,8 +39,8 @@ describe("fs.put", () => {
 
   it("overwrites existing file", async () => {
     const fs = makeFs();
-    await fs.put({ path: "file.txt", content: "first" });
-    await fs.put({ path: "file.txt", content: "second" });
+    await fs.fixture({ path: "file.txt", content: "first" });
+    await fs.fixture({ path: "file.txt", content: "second" });
 
     const content = await fs.read({ path: "file.txt" });
     expect(content).toBe("second");
@@ -48,14 +48,14 @@ describe("fs.put", () => {
 
   it("rejects path traversal", async () => {
     const fs = makeFs();
-    expect(fs.put({ path: "../etc/passwd", content: "nope" })).rejects.toThrow();
+    expect(fs.fixture({ path: "../etc/passwd", content: "nope" })).rejects.toThrow();
   });
 });
 
 describe("fs.read", () => {
   it("reads existing file", async () => {
     const fs = makeFs();
-    await fs.put({ path: "data.txt", content: "some data" });
+    await fs.fixture({ path: "data.txt", content: "some data" });
 
     const content = await fs.read({ path: "data.txt" });
     expect(content).toBe("some data");
@@ -70,8 +70,8 @@ describe("fs.read", () => {
 describe("fs.reset", () => {
   it("deletes specific file", async () => {
     const fs = makeFs();
-    await fs.put({ path: "a.txt", content: "a" });
-    await fs.put({ path: "b.txt", content: "b" });
+    await fs.fixture({ path: "a.txt", content: "a" });
+    await fs.fixture({ path: "b.txt", content: "b" });
 
     await fs.reset({ path: "a.txt" });
 
@@ -81,8 +81,8 @@ describe("fs.reset", () => {
 
   it("wipes all files when no path specified", async () => {
     const fs = makeFs();
-    await fs.put({ path: "a.txt", content: "a" });
-    await fs.put({ path: "sub/b.txt", content: "b" });
+    await fs.fixture({ path: "a.txt", content: "a" });
+    await fs.fixture({ path: "sub/b.txt", content: "b" });
 
     await fs.reset();
 
@@ -94,7 +94,7 @@ describe("fs.reset", () => {
 describe("fs.watch", () => {
   it("returns new content when file changes", async () => {
     const fs = makeFs();
-    await fs.put({ path: "watch.txt", content: "initial" });
+    await fs.fixture({ path: "watch.txt", content: "initial" });
 
     const watchPromise = fs.watch({
       path: "watch.txt",
@@ -102,7 +102,7 @@ describe("fs.watch", () => {
     });
 
     await new Promise((r) => setTimeout(r, 100));
-    await fs.put({ path: "watch.txt", content: "changed" });
+    await fs.fixture({ path: "watch.txt", content: "changed" });
 
     const result = await watchPromise;
     expect(result).toBe("changed");
@@ -110,7 +110,7 @@ describe("fs.watch", () => {
 
   it("times out when no change", async () => {
     const fs = makeFs();
-    await fs.put({ path: "static.txt", content: "static" });
+    await fs.fixture({ path: "static.txt", content: "static" });
 
     await expect(
       fs.watch({ path: "static.txt", timeout_ms: 200 })

@@ -1,12 +1,12 @@
-import { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { SqlConfig } from "./types";
 import type { RecordBuffer } from "./record";
+import { SqliteWrapper } from "./sql_wrapper";
 
 export interface SqlActions {
-  put: (params: any) => Promise<void>;
+  fixture: (params: any) => Promise<void>;
   read: (params: {
     table: string;
     where?: Record<string, unknown>;
@@ -43,6 +43,10 @@ function extractTable(sql: string): string {
   return m ? m[1].toLowerCase() : "unknown";
 }
 
+/**
+ * @description Create SQL interface for SQLite database operations.
+ * Supports fixturing, querying, and clearing tables with proof event recording.
+ */
 export function createSqlInterface(
   config: SqlConfig,
   record?: RecordBuffer,
@@ -50,9 +54,17 @@ export function createSqlInterface(
   const dbPath = resolve(config.path);
   mkdirSync(dirname(dbPath), { recursive: true });
 
-  const db = new Database(dbPath);
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA busy_timeout = 5000");
+  const db = new SqliteWrapper(dbPath);
+
+  db.onQuery((sql, result) => {
+    const table = extractTable(sql);
+    record?.push({
+      kind: "recv",
+      time: new Date().toISOString(),
+      source: `sql:${table}`,
+      data: result,
+    });
+  });
 
   if (config.schema_file) {
     const schemaPath = resolve(config.schema_file);
@@ -73,7 +85,6 @@ export function createSqlInterface(
             type?: string;
           };
           const { sql, params = [], type } = body;
-          const time = new Date().toISOString();
           const firstWord = sql.trim().toUpperCase().split(/\s+/)[0];
 
           if (
@@ -87,31 +98,12 @@ export function createSqlInterface(
             return Response.json({ ok: true });
           }
 
-          const table = extractTable(sql);
-
+          const stmt = db.prepare(sql);
           if (firstWord === "SELECT") {
-            const stmt = db.prepare(sql);
             const rows = params.length > 0 ? stmt.all(...params) : stmt.all();
-            record?.push({
-              kind: "recv",
-              time,
-              source: `sql:${table}`,
-              data: rows,
-            });
             return Response.json({ rows });
           } else {
-            const stmt = db.prepare(sql);
-            const info =
-              params.length > 0 ? stmt.run(...params) : stmt.run();
-            record?.push({
-              kind: "recv",
-              time,
-              source: `sql:${table}`,
-              data: {
-                sql: sql.trim().slice(0, 200),
-                changes: info.changes,
-              },
-            });
+            const info = params.length > 0 ? stmt.run(...params) : stmt.run();
             return Response.json({
               changes: info.changes,
               last_insert_rowid: info.lastInsertRowid ?? null,
@@ -127,7 +119,7 @@ export function createSqlInterface(
   const _seededTables = new Set<string>();
 
   return {
-    async put(params: any) {
+    async fixture(params: any) {
       let tables: Record<string, Record<string, unknown>[]> = {};
 
       if (params.file) {
@@ -196,7 +188,7 @@ export function createSqlInterface(
           kind: "send",
           time: new Date().toISOString(),
           interface: "sql",
-          action: "put",
+          action: "fixture",
           path: table,
           data: `${rows.length} rows`,
         });

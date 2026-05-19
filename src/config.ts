@@ -143,6 +143,10 @@ const ProbesConfigSchema = z.object({
   interfaces: InterfacesSchema.optional(),
 }).strict();
 
+/**
+ * @description Load and validate a probes config file from disk.
+ * Supports .yml, .yaml, and .json formats. Throws on validation errors.
+ */
 export function loadConfig(filePath: string): ProbesConfig {
   const ext = extname(filePath).toLowerCase();
   if (ext !== ".yml" && ext !== ".yaml" && ext !== ".json") {
@@ -156,31 +160,18 @@ export function loadConfig(filePath: string): ProbesConfig {
   return validateConfig(parsed);
 }
 
+/**
+ * @description Validate a parsed config object against the Probes schema.
+ * Use this when you have an in-memory config object rather than a file.
+ */
 export function validateConfig(input: unknown): ProbesConfig {
-  const obj = input as Record<string, unknown>;
-  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
-    const interfaceKeys = ["http", "sql", "fs", "tcp", "ws", "unix", "record"];
-    const hasFlatKeys = interfaceKeys.some((k) => k in obj);
-    if (hasFlatKeys) {
-      const ifaces = (obj.interfaces || {}) as Record<string, unknown>;
-      for (const key of interfaceKeys) {
-        if (key in obj) {
-          ifaces[key] = obj[key];
-          delete obj[key];
-        }
-      }
-      obj.interfaces = ifaces;
-    }
-    if (obj.interfaces && (obj.interfaces as Record<string, unknown>).record) {
-      const record = (obj.interfaces as Record<string, unknown>).record as Record<string, unknown>;
-      if (!obj.proof) obj.proof = {};
-      if (record.output_path) (obj.proof as Record<string, unknown>).output = record.output_path;
-      if (record.title) (obj.proof as Record<string, unknown>).title = record.title;
-    }
-  }
-  return ProbesConfigSchema.parse(obj) as ProbesConfig;
+  return ProbesConfigSchema.parse(input) as ProbesConfig;
 }
 
+/**
+ * @description Search upward from startDir for probes.yml, probes.yaml, or probes.json.
+ * Checks up to 20 parent directories. Returns null if no config found.
+ */
 export function findConfigFile(startDir: string): string | null {
   const names = ["probes.yml", "probes.yaml", "probes.json"];
   let dir = resolve(startDir);
