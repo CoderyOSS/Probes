@@ -1,9 +1,9 @@
 # Probes: a launcher, an ordered capture log and an MCP server that works
 
 **Date:** 2026-12-06
-**Status:** Draft, for review
+**Status:** Approved by the owner, Dec 6, 2026
 **Scope:** `@codery/probes` — starting and stopping the program under test, keeping what the mocks receive, the MCP server and the README
-**Read at:** `main` at `5a118e7` (May 19, 2026). Everything said here about the code was read in the source; none of it was run.
+**Read at:** `main` at `5a118e7` (May 19, 2026). Everything said here about the code was read in the source; none of it was run. The May-19 client-handle work landed on `main` as `2185d39` on Dec 6, 2026, before this design is implemented.
 
 ## Why
 
@@ -150,6 +150,11 @@ await app.stop();                         // resolves with { code, signal }
   escalation and no exit record on that path: the README's examples end with
   `close()`, and a suite that uses `p` is told to call it in its last hook.
   The MCP server closes its instance when its connection ends.
+- **Leftover programs are recovered at the next startup.** Every started
+  program's pid is recorded in a pid file beside `probes.yml`. When an
+  instance initializes, it reads that file, stops every pid it finds — one
+  `SIGTERM`, then `SIGKILL` — and empties the file. A test that dies without
+  `close()` leaves its programs to the next run, not to a port scan.
 
 In `probes.yml`, the `launcher` block becomes a list of programs started when
 the instance initializes, each with the fields above. The old fields —
@@ -196,10 +201,12 @@ Three calls work on every log:
   the query string, and `query`, the parameters as an object; `path` stays.
 - **`http.read()` no longer clears what it returns**, and `tcp`, `ws` and
   `unix` gain `read`.
-- **The WebSocket client** connects when the instance initializes, as today,
-  and a connection that is refused fails the initialization instead of
-  waiting for ever. A target aimed at the program under test is added with
-  `configure` after the launch.
+- **The WebSocket client is explicit now**, the way the May-19 work landed
+  it: `connect({ url, name })` returns a handle, and `send`, `watch` and
+  `disconnect` take it — launch, then connect. A connection that is refused
+  fails the `connect` instead of waiting for ever. A client aimed at the
+  program under test is connected after the launch. The handle's messages
+  are logged under its `name`, read back like any mock's log.
 - **`REQUIREMENTS.md` changes where it says the opposite:** "latest data wins"
   in section 2 and the single-entry buffer in section 8.
 
@@ -209,6 +216,8 @@ Three calls work on every log:
   renamed to the library's words: `http_fixture`, `sql_fixture`,
   `fs_fixture`, `proof_begin`, `proof_end`, `proof_save`.
 - `unix_send_json` goes: the library's `send` reads JSON by itself.
+- A tool that addresses a client connection takes its `name`; the server
+  resolves the handle, and an unknown name fails the tool.
 - Tools are added for what is new: `launch`, `stop`, and `read` with its
   cursor.
 - The server's version is the package's.
@@ -229,7 +238,9 @@ does not register.
 - Version `0.4.0`, tag `v0.4.0`, cut by the owner after review. It is not put
   on npm unless the owner asks.
 - Bowditch's recipes pin that tag. The README records the Bun version the
-  release was tested on.
+  release was tested on: the one on the machine that runs Bowditch's suite,
+  read at release time, recorded in Bowditch's `scripts/versions.sh`, which
+  the installer pins.
 
 ## What would show it works
 
@@ -253,6 +264,8 @@ does not register.
 
 - Where the code lives: one module for the launcher and one for the log, or
   the log inside each interface.
+- Whether a client that `probes.yml` declares is connected when the instance
+  initializes or only by an explicit `connect`, to match the landed code.
 - The names of the types and of the fields not shown above.
 - The exact messages of the errors.
 - How the server's test enumerates the registered tools.
@@ -283,12 +296,18 @@ does not register.
    daily. The installation covers `CoderyOSS/Probes`, and this branch was
    pushed with it the same day. The App pushes the design and the work after
    it; nothing is asked here.
-2. **Work that is not committed.** The checkout this was read in holds
-   changes to seven files, made on May 19, 2026 and never committed: a
-   connect-and-disconnect handle for the Unix and WebSocket clients. They
-   change `ws.client.send` and `ws.client.watch`, which the MCP server calls.
-   Do they land before this work, or are they dropped?
-3. **Bun's version.** The release records one. Which machine's?
+2. **Work that is not committed — resolved (Dec 6, 2026).** The May-19 work
+   landed on `main` as `2185d39` after its check: all 98 tests pass, and it
+   repairs the three tcp-config tests that failed on `main`. Section 2's
+   WebSocket client is written for the handles. The eight typecheck errors
+   the landing added (`unix.ts`, `lib.ts`, and the `server.ts` call sites
+   still on the old per-call API) are the implementation plan's first task,
+   together with the nineteen that predate it — the constraint says
+   `tsc --noEmit` must pass.
+3. **Bun's version — resolved (Dec 6, 2026).** The release records the
+   version on the machine that runs Bowditch's suite, read at release time.
+   It goes into Bowditch's `scripts/versions.sh` and is pinned by the
+   installer.
 
 ## To-do list
 
