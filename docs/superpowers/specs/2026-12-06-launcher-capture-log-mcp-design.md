@@ -285,3 +285,12 @@ does not register.
    change `ws.client.send` and `ws.client.watch`, which the MCP server calls.
    Do they land before this work, or are they dropped?
 3. **Bun's version.** The release records one. Which machine's?
+
+## To-do list
+
+- **gRPC probe.** A client that sends one RPC to a target and records the
+  reply, the status code and whether the deadline held, so service recipes
+  (Bowditch's monolith-to-microservices pilot) can test a gRPC server from
+  the harness. Asked for Dec 6, 2026, in the review of plan 4. Until it
+  exists, those recipes test with a Rust gRPC client (tonic) in their own
+  suites, and no recipe may claim a Probes-backed gRPC check.
