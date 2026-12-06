@@ -28,45 +28,20 @@ function makeServerAck(path: string) {
 }
 
 describe("unix client mode", () => {
-  it("sends data and receives response", async () => {
+  it("connect, send, disconnect flow works", async () => {
     const server = makeServerAck(CLIENT_PATH);
     try {
       const p = await probes({ interfaces: { unix: { client: { path: CLIENT_PATH } } } });
       try {
-        const res = await p.unix.send({ data: "hello" });
+        const conn = await p.unix.connect({ path: CLIENT_PATH });
+        const res = await p.unix.send(conn, "hello");
         expect(res).toBe("ack:hello");
+        p.unix.disconnect(conn);
       } finally {
         await p.close();
       }
     } finally {
       server.stop();
-    }
-  });
-
-  it("uses explicit path override", async () => {
-    const server = makeServerAck("/tmp/override.sock");
-    cleanupPaths.push("/tmp/override.sock");
-    try {
-      const p = await probes({ interfaces: { unix: { client: { path: CLIENT_PATH } } } });
-      try {
-        const res = await p.unix.send({ data: "overridden", path: "/tmp/override.sock" });
-        expect(res).toBe("ack:overridden");
-      } finally {
-        await p.close();
-      }
-    } finally {
-      server.stop();
-    }
-  });
-
-  it("throws when no path configured or provided", async () => {
-    const p = await probes({ interfaces: { unix: { server: [{ name: "test", path: SERVER_PATH }] } } });
-    try {
-      await expect(p.unix.send({ data: "test" })).rejects.toThrow(
-        /path not provided/
-      );
-    } finally {
-      await p.close();
     }
   });
 
@@ -86,8 +61,10 @@ describe("unix client mode", () => {
     try {
       const p = await probes({ interfaces: { unix: { client: { path: CLIENT_PATH } } } });
       try {
-        const res = await p.unix.send({ data: { value: 21 } });
+        const conn = await p.unix.connect({ path: CLIENT_PATH });
+        const res = await p.unix.send(conn, { value: 21 });
         expect(res).toEqual({ result: 42 });
+        p.unix.disconnect(conn);
       } finally {
         await p.close();
       }
@@ -96,23 +73,30 @@ describe("unix client mode", () => {
     }
   });
 
-  it("times out on unresponsive server", async () => {
-    cleanupPaths.push("/tmp/unresponsive.sock");
-    // Create a server that never responds
-    const server = Bun.listen({
-      unix: "/tmp/unresponsive.sock",
-      socket: {
-        data(_socket, _data) {
-          // never respond
-        },
-      },
-    });
+  it("throws when sending on disconnected handle", async () => {
+    const server = makeServerAck(CLIENT_PATH);
     try {
-      const p = await probes({ interfaces: { unix: { client: { path: "/tmp/unresponsive.sock", timeout_ms: 500 } } } });
+      const p = await probes({ interfaces: { unix: { client: { path: CLIENT_PATH } } } });
       try {
-        await expect(p.unix.send({ data: "test", timeout_ms: 100 })).rejects.toThrow(
-          /timeout|connect|error/i
-        );
+        const conn = await p.unix.connect({ path: CLIENT_PATH });
+        p.unix.disconnect(conn);
+        await expect(p.unix.send(conn, "test")).rejects.toThrow(/not established|already closed/);
+      } finally {
+        await p.close();
+      }
+    } finally {
+      server.stop();
+    }
+  });
+
+  it("disconnect is idempotent", async () => {
+    const server = makeServerAck(CLIENT_PATH);
+    try {
+      const p = await probes({ interfaces: { unix: { client: { path: CLIENT_PATH } } } });
+      try {
+        const conn = await p.unix.connect({ path: CLIENT_PATH });
+        p.unix.disconnect(conn);
+        p.unix.disconnect(conn); // Should not throw
       } finally {
         await p.close();
       }

@@ -126,6 +126,18 @@ export interface CapturedUnixData {
   peer_path?: string;
 }
 
+export interface UnixConnectionHandle {
+  _tag: "unix-client";
+  id: string;
+  path: string;
+}
+
+export interface WsConnectionHandle {
+  _tag: "ws-client";
+  id: string;
+  name: string;
+}
+
 export interface ProbesConfig {
   launcher?: LauncherConfig;
   proof: ProofConfig;
@@ -147,7 +159,9 @@ export interface HttpResponse {
 }
 
 export interface UnixActions<In = string, Out = string> {
-  send: (params: { data: In | unknown; path?: string; timeout_ms?: number }) => Promise<Out | unknown>;
+  connect: (params: { path: string; timeout_ms?: number }) => Promise<UnixConnectionHandle>;
+  disconnect: (handle: UnixConnectionHandle) => void;
+  send: (handle: UnixConnectionHandle, data: In | unknown) => Promise<Out | unknown>;
   watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedUnixData>;
   close: () => void;
 }
@@ -194,21 +208,23 @@ export interface ProbesInstance {
     watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedTcpData>;
   };
   ws: {
-    client?: {
-      send: (params: { target: string; data: string; binary?: boolean }) => Promise<void>;
-      watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedWsMessage>;
-      reset: (params: { target: string }) => Promise<void>;
+    client: {
+      connect: (params: { name: string; url: string }) => Promise<WsConnectionHandle>;
+      disconnect: (handle: WsConnectionHandle) => void;
+      send: (handle: WsConnectionHandle, data: string | unknown, binary?: boolean) => Promise<void>;
+      watch: (handle: WsConnectionHandle, timeout_ms?: number) => AsyncIterable<CapturedWsMessage>;
     };
-    server?: {
+    server: {
       send: (params: { target: string; data: string; binary?: boolean }) => Promise<void>;
       watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedWsMessage>;
       reset: (params: { target: string }) => Promise<void>;
     };
   };
   unix: {
-    send: (params: { data: string | unknown; path?: string; timeout_ms?: number }) => Promise<string | unknown>;
+    connect: (params: { path: string; timeout_ms?: number }) => Promise<UnixConnectionHandle>;
+    disconnect: (handle: UnixConnectionHandle) => void;
+    send: (handle: UnixConnectionHandle, data: string | unknown) => Promise<string | unknown>;
     watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedUnixData>;
-    use: <In, Out>(factory: (raw: UnixActions<string, string>) => Partial<UnixActions<In, Out>>) => UnixActions<In, Out>;
   };
   proof: {
     begin: (name: string) => void;
