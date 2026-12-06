@@ -276,9 +276,13 @@ does not register.
 
 ## Questions that are yours
 
-1. **Access.** The GitHub App this was written with has no access to
-   `CoderyOSS/Probes`: it can read the public repository and no more. Who
-   pushes this design and the work after it?
+1. **Access — resolved (Dec 6, 2026).** The draft said the App had no push
+   access. That was read off the repository API's `permissions` field, which
+   reports the same all-false object for every repository under the
+   installation, `CoderyOSS/Bowditch` included, and that installation pushes
+   daily. The installation covers `CoderyOSS/Probes`, and this branch was
+   pushed with it the same day. The App pushes the design and the work after
+   it; nothing is asked here.
 2. **Work that is not committed.** The checkout this was read in holds
    changes to seven files, made on May 19, 2026 and never committed: a
    connect-and-disconnect handle for the Unix and WebSocket clients. They
