@@ -317,3 +317,10 @@ does not register.
   the harness. Asked for Dec 6, 2026, in the review of plan 4. Until it
   exists, those recipes test with a Rust gRPC client (tonic) in their own
   suites, and no recipe may claim a Probes-backed gRPC check.
+- **Ephemeral ports.** Mocks and readiness probes bind ports the config
+  names (a deliberate v0.4.0 non-goal), and suites collide on them as they
+  grow — the pre-tag test batch already raced once. Support `port: 0` (or
+  the equivalent) with the resolved port reported on the interface and
+  usable in `ready: { port }`, so a suite never hard-codes a port. Asked
+  for Dec 6, 2026, by the owner, after a port-collision flake in the
+  pre-tag batch.
