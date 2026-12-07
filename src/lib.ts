@@ -109,7 +109,9 @@ class ProbesInstanceImpl implements ProbesInstance {
         connect: (p) => this.wsClientImpl!.connect(p),
         disconnect: (h) => this.wsClientImpl!.disconnect(h),
         send: (h, d, b?) => this.wsClientImpl!.send(h, d, b),
+        read: (p) => this.wsClientImpl!.read(p),
         watch: (h, t?) => this.wsClientImpl!.watch(h, t),
+        reset: (p) => this.wsClientImpl!.reset(p),
       } : undefined,
       server: this.wsServerImpl ? {
         send: (p) => this.wsServerImpl!.send(p),

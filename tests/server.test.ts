@@ -95,6 +95,12 @@ describe("mcp server tool surface", () => {
     }
   });
 
+  it("read rejects an unknown interface", async () => {
+    const result = await client.callTool({ name: "read", arguments: { interface: "nope" } });
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain("Invalid arguments for tool read");
+  });
+
   it("calls every registered tool with TOOL_ARGS", async () => {
     const tools = await client.listTools();
     const names = tools.tools.map((t) => t.name);

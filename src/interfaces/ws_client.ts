@@ -1,12 +1,19 @@
 import type { WsClientTargetConfig, CapturedWsMessage, WsConnectionHandle } from "./types";
 import type { RecordBuffer } from "./record";
 import { randomUUID } from "node:crypto";
+import {
+  CaptureLog,
+  requireTarget,
+  type CaptureRead,
+} from "../capture";
 
 export interface WsClientActions {
 	connect: (params: { name: string; url: string }) => Promise<WsConnectionHandle>;
 	disconnect: (handle: WsConnectionHandle) => void;
 	send: (handle: WsConnectionHandle, data: string | unknown, binary?: boolean) => Promise<void>;
+	read: (params?: { name?: string; after?: number }) => Promise<CaptureRead<CapturedWsMessage>>;
 	watch: (handle: WsConnectionHandle, timeout_ms?: number) => AsyncIterable<CapturedWsMessage>;
+	reset: (params: { name: string }) => Promise<void>;
 	close: () => void;
 }
 
@@ -16,17 +23,22 @@ interface ConnectionState {
 	url: string;
 	ws: WebSocket | null;
 	connected: boolean;
-	pendingResolve: ((value: CapturedWsMessage) => void) | null;
-	pendingReject: ((reason: Error) => void) | null;
-	buffered: CapturedWsMessage | null;
 }
 
 /**
  * @description Create WebSocket client interface for explicit connection management.
  * Use connect() to establish connections, returns handle for send/watch operations.
+ * Every received message is appended to the connection's capture log: read and
+ * watch never consume, and one proof record is made per captured message. A
+ * connection's log stays readable after disconnect, until the interface closes.
  */
-export async function createWsClientInterface(_targets: WsClientTargetConfig[], _record?: RecordBuffer): Promise<WsClientActions> {
+export async function createWsClientInterface(
+	_targets: WsClientTargetConfig[],
+	record?: RecordBuffer,
+	captureLimit = 10_000
+): Promise<WsClientActions> {
 	const connections = new Map<string, ConnectionState>();
+	const logs = new Map<string, CaptureLog<CapturedWsMessage>>();
 
 	async function connect({ name, url }: { name: string; url: string }): Promise<WsConnectionHandle> {
 		const id = randomUUID();
@@ -38,10 +50,13 @@ export async function createWsClientInterface(_targets: WsClientTargetConfig[], 
 				url,
 				ws: null,
 				connected: false,
-				pendingResolve: null,
-				pendingReject: null,
-				buffered: null,
 			};
+
+			let log = logs.get(name);
+			if (!log) {
+				log = new CaptureLog<CapturedWsMessage>(captureLimit);
+				logs.set(name, log);
+			}
 
 			const ws = new WebSocket(url);
 
@@ -64,13 +79,19 @@ export async function createWsClientInterface(_targets: WsClientTargetConfig[], 
 					type: isBinary ? "binary" : "text",
 				};
 
-				if (state.pendingResolve) {
-					state.pendingResolve(captured);
-					state.pendingResolve = null;
-					state.pendingReject = null;
-				} else {
-					state.buffered = captured;
-				}
+				log!.append(captured);
+
+				record?.push({
+					kind: "recv",
+					time: new Date().toISOString(),
+					source: "ws.client:message",
+					data: {
+						connection: state.name,
+						remote: captured.remote,
+						type: captured.type,
+						data: captured.type === "text" ? captured.data : captured.data_base64,
+					},
+				});
 			});
 
 			ws.addEventListener("close", () => {
@@ -111,50 +132,42 @@ export async function createWsClientInterface(_targets: WsClientTargetConfig[], 
 		}
 	}
 
+	function openLogs(): Map<string, CaptureLog<CapturedWsMessage>> {
+		const open = new Map<string, CaptureLog<CapturedWsMessage>>();
+		for (const state of connections.values()) {
+			if (state.connected) {
+				const log = logs.get(state.name);
+				if (log) open.set(state.name, log);
+			}
+		}
+		return open;
+	}
+
+	async function read(params?: { name?: string; after?: number }): Promise<CaptureRead<CapturedWsMessage>> {
+		const pool = params?.name === undefined ? openLogs() : logs;
+		const log = requireTarget(pool, params?.name, "ws.client");
+		return log.read(params?.after);
+	}
+
 	function watch(handle: WsConnectionHandle, timeout_ms = 30000): AsyncIterable<CapturedWsMessage> {
 		const state = connections.get(handle.id);
 		if (!state) throw new Error(`WS connection not found: ${handle.id}`);
+		const log = logs.get(state.name);
+		if (!log) throw new Error(`WS connection not found: ${handle.name}`);
 
+		const inner = log.watch(0, timeout_ms)[Symbol.asyncIterator]();
 		return {
 			[Symbol.asyncIterator]() {
 				return {
 					async next() {
-						if (state.buffered) {
-							const captured = state.buffered;
-							state.buffered = null;
-							return { value: captured, done: false };
+						const result = await inner.next();
+						if (result.done) {
+							return { value: undefined as unknown as CapturedWsMessage, done: true };
 						}
-
-						return new Promise<{ value: CapturedWsMessage; done: false }>(
-							(resolve, reject) => {
-								const timer = setTimeout(() => {
-									state.pendingResolve = null;
-									state.pendingReject = null;
-									reject(
-										new Error(
-											`Watch timeout: no message received within ${timeout_ms}ms`
-										)
-									);
-								}, timeout_ms);
-
-								state.pendingReject = (err: Error) => {
-									clearTimeout(timer);
-									reject(err);
-								};
-
-								state.pendingResolve = (captured: CapturedWsMessage) => {
-									clearTimeout(timer);
-									resolve({ value: captured, done: false });
-								};
-							}
-						);
+						return { value: result.value.entry, done: false };
 					},
 					async return() {
-						if (state.pendingReject) {
-							state.pendingReject(new Error("Watch cancelled"));
-						}
-						state.pendingResolve = null;
-						state.pendingReject = null;
+						await inner.return?.();
 						return { value: undefined, done: true as const };
 					},
 				};
@@ -162,25 +175,28 @@ export async function createWsClientInterface(_targets: WsClientTargetConfig[], 
 		};
 	}
 
+	async function reset({ name }: { name: string }): Promise<void> {
+		const log = requireTarget(logs, name, "ws.client");
+		log.reset();
+	}
+
 	function close(): void {
 		for (const state of connections.values()) {
 			if (state.ws) {
 				state.ws.close();
 			}
-			if (state.pendingReject) {
-				state.pendingReject(new Error("WS interface closed"));
-			}
-			state.pendingResolve = null;
-			state.pendingReject = null;
 		}
 		connections.clear();
+		logs.clear();
 	}
 
 	return {
 		connect,
 		disconnect,
 		send,
+		read,
 		watch,
+		reset,
 		close,
 	};
 }

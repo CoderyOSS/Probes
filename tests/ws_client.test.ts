@@ -1,9 +1,12 @@
 import { describe, test, expect, beforeAll } from "bun:test";
 import { probes } from "../src/lib";
+import { createWsClientInterface } from "../src/interfaces/ws_client";
+import type { RecordEvent } from "../src/interfaces/types";
 
 const MOCK_WS_PORT = 19578;
 let mockServer: ReturnType<typeof Bun.serve>;
 let mockSocket: any;
+let mockSockets: any[] = [];
 let serverMessages: { data: any; type: string }[] = [];
 
 describe("WS client interface", () => {
@@ -16,6 +19,7 @@ describe("WS client interface", () => {
 			},
 			websocket: {
 				open(ws) {
+					mockSockets.push(ws);
 					mockSocket = ws;
 				},
 				message(ws, message) {
@@ -195,6 +199,114 @@ describe("WS client interface", () => {
 			p.ws.client!.disconnect(conn);
 		} finally {
 			await p.close();
+		}
+	});
+
+	test("messages received before any watch are all readable", async () => {
+		const p = await makeClient();
+		try {
+			const conn = await p.ws.client!.connect({
+				name: "mock_server",
+				url: `ws://127.0.0.1:${MOCK_WS_PORT}`,
+			});
+			mockSocket.send("first");
+			mockSocket.send("second");
+			await new Promise((r) => setTimeout(r, 100));
+
+			const read = await p.ws.client!.read({ name: "mock_server" });
+			expect(read.entries).toHaveLength(2);
+			expect(read.entries.map((e) => e.seq)).toEqual([1, 2]);
+			expect(read.entries.map((e) => e.entry.data)).toEqual(["first", "second"]);
+			expect(read.next).toBe(2);
+			p.ws.client!.disconnect(conn);
+		} finally {
+			await p.close();
+		}
+	});
+
+	test("watch does not consume the log", async () => {
+		const p = await makeClient();
+		try {
+			const conn = await p.ws.client!.connect({
+				name: "mock_server",
+				url: `ws://127.0.0.1:${MOCK_WS_PORT}`,
+			});
+			mockSocket.send("held");
+			await new Promise((r) => setTimeout(r, 100));
+
+			const iterator = p.ws.client!.watch(conn, 250)[Symbol.asyncIterator]();
+			const seen = await iterator.next();
+			if (seen.done) throw new Error("expected the held message");
+			expect(seen.value.data).toBe("held");
+			await iterator.return?.();
+
+			const read = await p.ws.client!.read({ name: "mock_server" });
+			expect(read.entries).toHaveLength(1);
+			expect(read.entries[0].entry.data).toBe("held");
+			p.ws.client!.disconnect(conn);
+		} finally {
+			await p.close();
+		}
+	});
+
+	test("read is keyed by name", async () => {
+		const p = await makeClient();
+		try {
+			mockSockets = [];
+			const alpha = await p.ws.client!.connect({
+				name: "alpha_client",
+				url: `ws://127.0.0.1:${MOCK_WS_PORT}`,
+			});
+			const beta = await p.ws.client!.connect({
+				name: "beta_client",
+				url: `ws://127.0.0.1:${MOCK_WS_PORT}`,
+			});
+			mockSockets[0].send("for alpha");
+			mockSockets[1].send("for beta");
+			await new Promise((r) => setTimeout(r, 100));
+
+			const alphaRead = await p.ws.client!.read({ name: "alpha_client" });
+			expect(alphaRead.entries).toHaveLength(1);
+			expect(alphaRead.entries[0].entry.data).toBe("for alpha");
+
+			const betaRead = await p.ws.client!.read({ name: "beta_client" });
+			expect(betaRead.entries).toHaveLength(1);
+			expect(betaRead.entries[0].entry.data).toBe("for beta");
+
+			await expect(p.ws.client!.read()).rejects.toThrow(
+				"target required; ws.client has: alpha_client, beta_client"
+			);
+			p.ws.client!.disconnect(alpha);
+			p.ws.client!.disconnect(beta);
+		} finally {
+			await p.close();
+		}
+	});
+
+	test("each message makes a proof record", async () => {
+		const events: RecordEvent[] = [];
+		const client = await createWsClientInterface(
+			[{ name: "rec_client", url: `ws://127.0.0.1:${MOCK_WS_PORT}` }],
+			{ push: (event: RecordEvent) => events.push(event) }
+		);
+		try {
+			const conn = await client.connect({
+				name: "rec_client",
+				url: `ws://127.0.0.1:${MOCK_WS_PORT}`,
+			});
+			mockSocket.send("rec one");
+			mockSocket.send("rec two");
+			await new Promise((r) => setTimeout(r, 100));
+
+			const recvs = events.filter((event) => event.kind === "recv");
+			expect(recvs).toHaveLength(2);
+			expect(recvs.every((event) => event.source === "ws.client:message")).toBe(true);
+			expect(
+				recvs.every((event) => (event.data as { connection: string }).connection === "rec_client")
+			).toBe(true);
+			client.disconnect(conn);
+		} finally {
+			client.close();
 		}
 	});
 });

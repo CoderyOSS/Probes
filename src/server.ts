@@ -22,6 +22,7 @@ import type {
  */
 export const TOOL_ARGS: Record<string, unknown> = {
   configure: { config: "{}" },
+  read: { interface: "http" },
   http_send: { method: "GET", path: "/anything" },
   http_fixture: { status: 200, body: '{"ok":true}' },
   http_read: {},
@@ -80,6 +81,43 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
       currentConfig = merged;
       return {
         content: [{ type: "text" as const, text: JSON.stringify(merged, null, 2) }],
+      };
+    }
+  );
+
+  server.registerTool(
+    "read",
+    {
+      description:
+        "Read captured entries from a log-backed interface without consuming. Choose the interface to read; target names one entry when the interface holds several (a ws_client target is an open connection's name); after returns only entries with seq greater than it.",
+      inputSchema: {
+        interface: z
+          .enum(["http", "tcp", "ws_server", "ws_client", "unix"])
+          .describe("Which interface's capture log to read"),
+        target: z
+          .string()
+          .optional()
+          .describe("Target or connection name; omit only when exactly one exists"),
+        after: z.number().optional().describe("Return only entries with seq greater than this"),
+      },
+    },
+    async ({ interface: iface, target, after }) => {
+      let captured: unknown;
+      if (iface === "http") {
+        captured = await instance.http.read({ after });
+      } else if (iface === "tcp") {
+        captured = await instance.tcp.read({ target, after });
+      } else if (iface === "ws_server") {
+        if (!instance.ws.server) throw new Error("WS server interface not configured");
+        captured = await instance.ws.server.read({ target, after });
+      } else if (iface === "ws_client") {
+        if (!instance.ws.client) throw new Error("WS client interface not configured");
+        captured = await instance.ws.client.read({ name: target, after });
+      } else {
+        captured = await instance.unix.read({ target, after });
+      }
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(captured, null, 2) }],
       };
     }
   );
@@ -151,13 +189,17 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "http_watch",
     {
       description:
-        "Wait for an incoming HTTP request on the test server (server mode). Returns the first captured request after the cursor — requests already captured are replayed. Blocks until one arrives or the timeout passes.",
+        "Wait for an incoming HTTP request on the test server (server mode). Returns the first captured request with seq greater than after (default: the log's start) — requests already captured are replayed. Blocks until one arrives or the timeout passes.",
       inputSchema: {
         timeout_ms: z.number().optional().describe("Timeout in milliseconds (default 30000)"),
+        after: z
+          .number()
+          .optional()
+          .describe("Replay cursor: only yield requests with seq greater than this"),
       },
     },
-    async ({ timeout_ms }) => {
-      const iter = instance.http.watch({ timeout_ms });
+    async ({ timeout_ms, after }) => {
+      const iter = instance.http.watch({ timeout_ms, after });
       const result = await iter[Symbol.asyncIterator]().next();
       if (result.done) {
         return {

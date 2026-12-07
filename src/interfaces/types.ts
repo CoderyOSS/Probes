@@ -229,7 +229,12 @@ export interface ProbesInstance {
       connect: (params: { name: string; url: string }) => Promise<WsConnectionHandle>;
       disconnect: (handle: WsConnectionHandle) => void;
       send: (handle: WsConnectionHandle, data: string | unknown, binary?: boolean) => Promise<void>;
+      read: (params?: {
+        name?: string;
+        after?: number;
+      }) => Promise<CaptureRead<CapturedWsMessage>>;
       watch: (handle: WsConnectionHandle, timeout_ms?: number) => AsyncIterable<CapturedWsMessage>;
+      reset: (params: { name: string }) => Promise<void>;
     };
     server?: {
       send: (params: { target: string; data: string; binary?: boolean }) => Promise<void>;
