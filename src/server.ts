@@ -581,7 +581,7 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
           content: [{ type: "text" as const, text: "Watch ended" }],
         };
       }
-      const captured: CapturedUnixData = result.value;
+      const captured: CapturedUnixData = result.value.entry;
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(captured, null, 2) },

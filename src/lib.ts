@@ -126,7 +126,9 @@ class ProbesInstanceImpl implements ProbesInstance {
       connect: (p) => this.unixImpl!.connect(p),
       disconnect: (h) => this.unixImpl!.disconnect(h),
       send: (h, d) => this.unixImpl!.send(h, d),
+      read: (p) => this.unixImpl!.read(p),
       watch: (p) => this.unixImpl!.watch(p),
+      reset: (p) => this.unixImpl!.reset(p),
     };
   }
 

@@ -2,15 +2,19 @@ import type { UnixClientConfig, UnixServerConfig, UnixServerTargetConfig, Captur
 import type { RecordBuffer } from "./record";
 import type { Socket, UnixSocketListener } from "bun";
 import { randomUUID } from "node:crypto";
+import {
+  CaptureLog,
+  requireTarget,
+  type CaptureEntry,
+  type CaptureRead,
+} from "../capture";
 
 interface TargetState {
 	name: string;
 	path: string;
 	listener: UnixSocketListener<undefined>;
 	sockets: Set<Socket<unknown>>;
-	buffered: CapturedUnixData | null;
-	pendingResolve: ((value: CapturedUnixData) => void) | null;
-	pendingReject: ((reason: Error) => void) | null;
+	log: CaptureLog<CapturedUnixData>;
 }
 
 interface ClientConnection {
@@ -30,24 +34,30 @@ export interface UnixActions<In = string, Out = string> {
 	connect: (params: { path: string; timeout_ms?: number }) => Promise<UnixConnectionHandle>;
 	disconnect: (handle: UnixConnectionHandle) => void;
 	send: (handle: UnixConnectionHandle, data: In | unknown) => Promise<Out | unknown>;
-	watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedUnixData>;
+	read: (params?: { target?: string; after?: number }) => Promise<CaptureRead<CapturedUnixData>>;
+	watch: (params: { target: string; timeout_ms?: number; after?: number }) => AsyncIterable<CaptureEntry<CapturedUnixData>>;
+	reset: (params: { target: string }) => Promise<void>;
 	close: () => void;
 }
 
 /**
  * @description Create Unix socket interface for client and server modes.
- * Client mode uses explicit connect/handle pattern. Server mode captures incoming data.
+ * Client mode uses explicit connect/handle pattern. Server mode appends every
+ * incoming datagram to its capture log: read and watch never consume, and one
+ * proof record is made per captured datagram.
  */
 export function createUnixInterface(config: {
 	client?: UnixClientConfig;
 	server?: UnixServerConfig;
-}, record?: RecordBuffer): UnixActions & { use: <In, Out>(factory: (raw: UnixActions) => Partial<UnixActions<In, Out>>) => UnixActions<In, Out> } {
+}, record?: RecordBuffer, captureLimit = 10_000): UnixActions & { use: <In, Out>(factory: (raw: UnixActions) => Partial<UnixActions<In, Out>>) => UnixActions<In, Out> } {
 	const targetMap = new Map<string, TargetState>();
+	const logs = new Map<string, CaptureLog<CapturedUnixData>>();
 	const clientConnections = new Map<string, ClientConnection>();
 
 	if (config.server) {
 		for (const targetConfig of config.server) {
 			const { path } = targetConfig;
+			const log = new CaptureLog<CapturedUnixData>(captureLimit);
 
 			try {
 				const stat = require("node:fs").statSync(path);
@@ -64,20 +74,24 @@ export function createUnixInterface(config: {
 					open(socket) {
 						state.sockets.add(socket);
 					},
-					data(socket, data) {
+					data(_socket, data) {
 						const captured: CapturedUnixData = {
 							data: Buffer.from(data).toString("base64"),
 							timestamp: Date.now(),
 							peer_path: undefined,
 						};
 
-						if (state.pendingResolve) {
-							state.pendingResolve(captured);
-							state.pendingResolve = null;
-							state.pendingReject = null;
-						} else {
-							state.buffered = captured;
-						}
+						state.log.append(captured);
+
+						record?.push({
+							kind: "recv",
+							time: new Date().toISOString(),
+							source: "unix:data",
+							data: {
+								target: state.name,
+								data: Buffer.from(captured.data, "base64").toString("utf8"),
+							},
+						});
 					},
 					close(socket) {
 						state.sockets.delete(socket);
@@ -90,12 +104,11 @@ export function createUnixInterface(config: {
 				path,
 				listener,
 				sockets: new Set(),
-				buffered: null,
-				pendingResolve: null,
-				pendingReject: null,
+				log,
 			};
 
 			targetMap.set(targetConfig.name, state);
+			logs.set(targetConfig.name, log);
 		}
 	}
 
@@ -233,58 +246,26 @@ export function createUnixInterface(config: {
 		});
 	}
 
+	async function read(params?: {
+		target?: string;
+		after?: number;
+	}): Promise<CaptureRead<CapturedUnixData>> {
+		const log = requireTarget(logs, params?.target, "unix.server");
+		return log.read(params?.after);
+	}
+
 	function watch({
 		target,
-		timeout_ms = 30000,
-	}: { target: string; timeout_ms?: number }): AsyncIterable<CapturedUnixData> {
-		const state = targetMap.get(target);
-		if (!state) throw new Error(`Unix target not found: ${target}`);
+		timeout_ms,
+		after,
+	}: { target: string; timeout_ms?: number; after?: number }): AsyncIterable<CaptureEntry<CapturedUnixData>> {
+		const log = requireTarget(logs, target, "unix.server");
+		return log.watch(after, timeout_ms);
+	}
 
-		return {
-			[Symbol.asyncIterator]() {
-				return {
-					async next() {
-						if (state.buffered) {
-							const captured = state.buffered;
-							state.buffered = null;
-							return { value: captured, done: false };
-						}
-
-						return new Promise<{ value: CapturedUnixData; done: false }>(
-							(resolve, reject) => {
-								const timer = setTimeout(() => {
-									state.pendingResolve = null;
-									state.pendingReject = null;
-									reject(
-										new Error(
-											`Watch timeout: no data received within ${timeout_ms}ms`
-										)
-									);
-								}, timeout_ms);
-
-								state.pendingReject = (err: Error) => {
-									clearTimeout(timer);
-									reject(err);
-								};
-
-								state.pendingResolve = (captured: CapturedUnixData) => {
-									clearTimeout(timer);
-									resolve({ value: captured, done: false });
-								};
-							}
-						);
-					},
-					async return() {
-						if (state.pendingReject) {
-							state.pendingReject(new Error("Watch cancelled"));
-							state.pendingResolve = null;
-							state.pendingReject = null;
-						}
-						return { value: undefined, done: true as const };
-					},
-				};
-			},
-		};
+	async function reset({ target }: { target: string }): Promise<void> {
+		const log = requireTarget(logs, target, "unix.server");
+		log.reset();
 	}
 
 	function close() {
@@ -299,11 +280,6 @@ export function createUnixInterface(config: {
 			for (const socket of state.sockets) {
 				socket.end();
 			}
-			if (state.pendingReject) {
-				state.pendingReject(new Error("Unix interface closed"));
-			}
-			state.pendingResolve = null;
-			state.pendingReject = null;
 			state.listener.stop();
 			try {
 				require("node:fs").unlinkSync(state.path);
@@ -316,15 +292,19 @@ export function createUnixInterface(config: {
 		connect,
 		disconnect,
 		send,
+		read,
 		watch,
+		reset,
 		close,
 		use<In, Out>(factory: (raw: UnixActions) => Partial<UnixActions<In, Out>>): UnixActions<In, Out> {
-		const adapted = factory({ connect, disconnect, send, watch, close });
+		const adapted = factory({ connect, disconnect, send, read, watch, reset, close });
 		return {
 			connect: adapted.connect ?? connect,
 			disconnect: adapted.disconnect ?? disconnect,
 			send: adapted.send ?? ((h, d) => send(h, d as any) as any),
+			read: adapted.read ?? read,
 			watch: adapted.watch ?? watch,
+			reset: adapted.reset ?? reset,
 			close: adapted.close ?? close,
 		};
 	},

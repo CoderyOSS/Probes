@@ -169,7 +169,9 @@ export interface UnixActions<In = string, Out = string> {
   connect: (params: { path: string; timeout_ms?: number }) => Promise<UnixConnectionHandle>;
   disconnect: (handle: UnixConnectionHandle) => void;
   send: (handle: UnixConnectionHandle, data: In | unknown) => Promise<Out | unknown>;
-  watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedUnixData>;
+  read: (params?: { target?: string; after?: number }) => Promise<CaptureRead<CapturedUnixData>>;
+  watch: (params: { target: string; timeout_ms?: number; after?: number }) => AsyncIterable<CaptureEntry<CapturedUnixData>>;
+  reset: (params: { target: string }) => Promise<void>;
   close: () => void;
 }
 
@@ -247,7 +249,9 @@ export interface ProbesInstance {
     connect: (params: { path: string; timeout_ms?: number }) => Promise<UnixConnectionHandle>;
     disconnect: (handle: UnixConnectionHandle) => void;
     send: (handle: UnixConnectionHandle, data: string | unknown) => Promise<string | unknown>;
-    watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedUnixData>;
+    read: (params?: { target?: string; after?: number }) => Promise<CaptureRead<CapturedUnixData>>;
+    watch: (params: { target: string; timeout_ms?: number; after?: number }) => AsyncIterable<CaptureEntry<CapturedUnixData>>;
+    reset: (params: { target: string }) => Promise<void>;
   };
   proof: {
     begin: (name: string) => void;

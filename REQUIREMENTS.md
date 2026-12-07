@@ -24,7 +24,7 @@ Every mock interaction is recorded as a timestamped proof event and written to m
 | **Proof origin** | Proof records originate only from probes code (sender-side and receiver-side). Application code never generates proof records. |
 | **Declarative configuration** | All interfaces declared in `probes.yml`. Framework provisions mocks and connects them. |
 | **Launcher integration** | Framework spawns the application under test and blocks until readiness (socket poll or timed wait). |
-| **Real-time observation** | The log-backed interfaces (HTTP, TCP, WebSocket server) append every arrival to an ordered, bounded capture log; the WebSocket client and the Unix server follow this once migrated. Entries are kept in order until reset — the oldest drop once the bound is passed. `read` and `watch` never consume: nothing is lost when nothing is watching. |
+| **Real-time observation** | The log-backed interfaces (HTTP, TCP, WebSocket server, Unix server) append every arrival to an ordered, bounded capture log; the WebSocket client follows this once migrated. Entries are kept in order until reset — the oldest drop once the bound is passed. `read` and `watch` never consume: nothing is lost when nothing is watching. |
 | **AI readability** | Every exported function, method, class, and interface carries a JSDoc `@description` explaining *why* and *when* to use it. Source code is documentation for AI agents. |
 
 ---
@@ -436,7 +436,7 @@ This is acceptable — filesystem operations are test setup/fixturing, not inter
 
 ## 8. AsyncIterable Watch Pattern
 
-Used by the capture-log interfaces: HTTP, TCP, and the WebSocket server. The WebSocket client and the Unix server still use the legacy single-entry watch until they are migrated.
+Used by the capture-log interfaces: HTTP, TCP, the WebSocket server, and the Unix server. The WebSocket client still uses the legacy single-entry watch until it is migrated.
 
 ```ts
 // Usage
