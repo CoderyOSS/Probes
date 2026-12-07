@@ -255,12 +255,12 @@ describe("http capture log", () => {
 
   it("read forwards the after cursor through the instance getter", async () => {
     const instance = await probes({
-      interfaces: { http: { server: { port: 19893 } } },
+      interfaces: { http: { server: { port: 19885 } } },
     });
 
     try {
-      await fetch("http://localhost:19893/one");
-      await fetch("http://localhost:19893/two");
+      await fetch("http://localhost:19885/one");
+      await fetch("http://localhost:19885/two");
 
       const full = await instance.http.read();
       expect(full.entries.map((e) => e.seq)).toEqual([1, 2]);
