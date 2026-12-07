@@ -23,7 +23,7 @@ Every mock interaction is recorded as a timestamped proof event and written to m
 | **Event-driven proof records** | Every send and receive generates one proof record with a precise ISO timestamp. Polling is forbidden — only file watchers justify polling (no kernel event API available). |
 | **Proof origin** | Proof records originate only from probes code (sender-side and receiver-side). Application code never generates proof records. |
 | **Declarative configuration** | All interfaces declared in `probes.yml`. Framework provisions mocks and connects them. |
-| **Launcher integration** | Framework spawns the application under test and blocks until readiness (socket poll or timed wait). |
+| **Launcher integration** | Framework spawns the application under test and blocks until readiness (a port, HTTP endpoint, or log-line readiness probe). |
 | **Real-time observation** | The log-backed interfaces (HTTP, TCP, WebSocket server, WebSocket client, Unix server) append every arrival to an ordered, bounded capture log. Entries are kept in order until reset — the oldest drop once the bound is passed. `read` and `watch` never consume: nothing is lost when nothing is watching. |
 | **AI readability** | Every exported function, method, class, and interface carries a JSDoc `@description` explaining *why* and *when* to use it. Source code is documentation for AI agents. |
 
@@ -41,7 +41,7 @@ import { p } from "@codery/probes";
 
 1. **Auto-discover** — walks up from CWD (up to 20 parent directories) looking for `probes.yml`, `probes.yaml`, or `probes.json`.
 2. **Top-level init** — `await autoInit()` at module load ensures the instance is ready before any test runs.
-3. **Auto-save** — registers `process.on("exit")` and `process.on("beforeExit")` handlers that save proof records and kill the launcher process.
+3. **Auto-save** — registers `process.on("exit")` and `process.on("beforeExit")` handlers that save proof records and close the instance (stopping every launched program).
 4. **Guard** — accessing any property on `p` before init throws a descriptive error.
 
 `PROBES_SKIP_AUTOINIT` environment variable disables auto-discovery and auto-init.
@@ -82,15 +82,15 @@ afterAll(() => p.proof.save());
 ### Top-level schema
 
 ```yaml
-launcher:         # optional
-  command: ""     # required — shell command to start app under test
-  ...             # see Launcher section below
+launcher:         # optional list — each entry started and readied at init, in order
+  - cmd: [...]    # argv array, no shell — see Launcher section below
 
 proof:            # required
   output: ""      # default "proof-records.md"
   title: ""       # default "E2E Proof Records"
 
 interfaces:       # at least one interface expected
+  capture_limit:  # optional — per-log bound (default 10000)
   http:           # optional
   sql:            # optional
   fs:             # optional
@@ -109,14 +109,28 @@ interfaces:       # at least one interface expected
 
 ### `launcher`
 
+A list of programs; each entry:
+
 ```yaml
 launcher:
-  command: "cargo run -- daemon"      # required, min 1 character
-  ready_socket: "/tmp/app.sock"       # optional — poll this unix socket for readiness
-  poll_interval_ms: 50                # default 50, positive integer
-  poll_timeout_ms: 10000              # default 10000, positive integer
-  ready_after_ms: 2000                # optional — alternative to socket polling
+  - name: app                          # optional — generated when omitted
+    cmd: ["cargo", "run", "--", "daemon"]  # required — argv, runs without a shell
+    cwd: "."                           # optional working directory
+    env: {}                            # optional extra environment, merged over the process's
+    ready: { port: 8080 }              # optional readiness probe:
+                                       #   { port } — TCP connect to 127.0.0.1
+                                       #   { endpoint: { port, path, method?, status? } } — one HTTP request
+                                       #   { log: "listening" } — the captured output contains the text
+    timeout_ms: 10000                  # optional readiness deadline (default 10000)
+    grace_ms: 5000                     # optional SIGTERM grace on stop (default 5000)
 ```
+
+The old object form's fields are removed and the validator names them when met:
+`launcher.command was removed — use launcher: [{ cmd: [...] }]`, `launcher.ready_socket
+was removed — set ready on a launcher program`, `launcher.ready_after_ms was removed —
+set ready on a launcher program`, `launcher.poll_interval_ms was removed — readiness
+polling is automatic`, `launcher.poll_timeout_ms was removed — use timeout_ms on a
+launcher program`.
 
 ### `proof`
 
@@ -404,7 +418,7 @@ For each interface operation listed below, the probes code MUST generate the spe
 |-----------|-------|
 | `fixture()` | **send** `{ interface: "sql", action: "fixture", path: table, data: "N rows" }` |
 | `clear()` | **send** `{ interface: "sql", action: "clear", data: "table: X" \| "all tables" \| "seeded tables" }` |
-| Any query via wrapper listener | **recv** `{ source: "sql:<table>", data: rows \| { sql, changes } }` |
+| Any query via wrapper listener | **recv** `{ source: "sql:<table>", data: rows \| { changes, lastInsertRowid } }` |
 
 ### FS proof events
 
@@ -415,22 +429,22 @@ This is acceptable — filesystem operations are test setup/fixturing, not inter
 
 | Operation | Event |
 |-----------|-------|
-| `send()` | **send** `{ interface: "tcp", action: "send", data: base64_truncated }` |
-| Data received | **recv** `{ source: "tcp:<name>", data: base64_data }` |
+| `send()` | — |
+| Data received | **recv** `{ source: "tcp:data", data: { target, remote, data } }` — `data` is the chunk decoded as UTF-8 |
 
 ### WebSocket proof events
 
 | Operation | Event |
 |-----------|-------|
-| `send()` | **send** `{ interface: "ws:client" \| "ws:server", action: "send", data: payload_truncated }` |
-| Data received | **recv** `{ source: "ws.client:message" \| "ws:server:<name>", data: message }` |
+| `send()` | — |
+| Data received | **recv** `{ source: "ws.client:message" \| "ws:message", data: { connection \| target, remote, type, data } }` — client rows carry `connection`, server rows carry `target`; `data` holds the text message, or the base64 bytes for a binary frame |
 
 ### Unix proof events
 
 | Operation | Event |
 |-----------|-------|
 | `send()` (client) | **send** `{ interface: "unix", action: "send", data: payload_truncated }` followed by **response** `{ interface: "unix", raw: response_truncated }` |
-| Data received (server) | **recv** `{ source: "unix:<name>", data: base64_data }` |
+| Data received (server) | **recv** `{ source: "unix:data", data: { target, data } }` — `data` is the datagram decoded as UTF-8 |
 
 ---
 
@@ -537,14 +551,18 @@ Used when probes interface methods don't cover a specific operation.
 
 ## 13. Launcher
 
-- Spawns shell command via `Bun.spawn({ cmd: ["sh", "-c", config.launcher.command] })`
-- Runs from the directory containing `probes.yml`
-- `stdout: "ignore"`, `stderr: "ignore"`
-- Readiness:
-  - `ready_socket` set → poll the socket file: `statSync(path).isSocket()` in a loop at `poll_interval_ms` intervals, timeout at `poll_timeout_ms`.
-  - `ready_after_ms` set → sleep for N ms.
-  - Neither set → no readiness wait (assumes command is synchronous or instant).
-- On process exit/beforeExit: kill the launcher process. Kill errors silently caught.
+- Each `launcher` list entry is spawned from its `cmd` argv array — no shell.
+- `env` entries are merged over the spawning process's environment; `cwd` sets the child's working directory.
+- Both output streams are captured, in arrival order, into a 1 MiB ring per program (`program.output()`).
+- Readiness (when `ready` is set):
+  - `{ port }` → a successful TCP connect to 127.0.0.1.
+  - `{ endpoint: { port, path, method?, status? } }` → one HTTP request; success is any 2xx unless `status` names another code.
+  - `{ log }` → the captured output contains the text.
+- Past `timeout_ms` (default 10000), or if the program exits before it is ready, the launch rejects with an error carrying the captured output (and the exit status, if it ended) and the program is stopped.
+- `stop()` sends one SIGTERM, waits `grace_ms` (default 5000), then sends SIGKILL; it resolves with the exit status. Stop, the readiness deadline, and instance close resolve from process death; only `exited` also waits for the output pipes to close.
+- Each child's `{ pid, name }` is written to `.probes-pids.json` next to the config while it runs; entries are removed when the program exits. At startup the file is recovered: one SIGTERM per pid, a one-second wait, SIGKILL to survivors, file emptied — before anything new starts.
+- One proof record is written on start (`launch:start`) and one on exit (`launch:exit`).
+- Instance `close()` stops every live program; programs are removed from the registry when they exit.
 
 ---
 

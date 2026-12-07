@@ -60,8 +60,11 @@ interfaces:
     path: "/path/to/db.sqlite"
 
 launcher:
-  command: "cargo run -- daemon"
-  ready_after_ms: 2000
+  - name: "app"
+    cmd: ["cargo", "run", "--", "daemon"]
+    ready: { port: 8080 }
+    timeout_ms: 10000
+    grace_ms: 5000
 ```
 
 ## File Structure
