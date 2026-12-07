@@ -105,9 +105,10 @@ class ProbesInstanceImpl implements ProbesInstance {
     if (!this.wsServerImpl && !this.wsClientImpl) throw new Error("WS interface not configured");
     return {
       client: this.wsClientImpl ? {
-        send: (p) => this.wsClientImpl!.send(p),
-        watch: (p) => this.wsClientImpl!.watch(p),
-        reset: (p) => this.wsClientImpl!.reset(p),
+        connect: (p) => this.wsClientImpl!.connect(p),
+        disconnect: (h) => this.wsClientImpl!.disconnect(h),
+        send: (h, d, b?) => this.wsClientImpl!.send(h, d, b),
+        watch: (h, t?) => this.wsClientImpl!.watch(h, t),
       } : undefined,
       server: this.wsServerImpl ? {
         send: (p) => this.wsServerImpl!.send(p),
@@ -120,9 +121,10 @@ class ProbesInstanceImpl implements ProbesInstance {
   get unix(): ProbesInstance["unix"] {
     if (!this.unixImpl) throw new Error("Unix interface not configured");
     return {
-      send: (p) => this.unixImpl!.send(p),
+      connect: (p) => this.unixImpl!.connect(p),
+      disconnect: (h) => this.unixImpl!.disconnect(h),
+      send: (h, d) => this.unixImpl!.send(h, d),
       watch: (p) => this.unixImpl!.watch(p),
-      use: (factory) => this.unixImpl!.use(factory),
     };
   }
 
