@@ -1,15 +1,68 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { z } from "zod";
 import { probes } from "./lib.js";
-import type { CapturedTcpData, CapturedUnixData, CapturedWsMessage, ProbesConfig } from "./interfaces/types.js";
+import packageJson from "../package.json";
+import type {
+  CapturedTcpData,
+  CapturedUnixData,
+  CapturedWsMessage,
+  ProbesConfig,
+  ProbesInstance,
+  WsConnectionHandle,
+} from "./interfaces/types.js";
 
-export async function startMcpServer(config: ProbesConfig): Promise<void> {
-  const instance = await probes(config);
+/**
+ * @description Minimal valid arguments for every registered MCP tool, keyed by
+ * tool name. Kept in lockstep with the registered surface: the server test
+ * calls each listed tool with these arguments and fails if a tool is missing
+ * here or errors other than with its expected clean message.
+ */
+export const TOOL_ARGS: Record<string, unknown> = {
+  configure: { config: "{}" },
+  http_send: { method: "GET", path: "/anything" },
+  http_fixture: { status: 200, body: '{"ok":true}' },
+  http_read: {},
+  http_watch: { timeout_ms: 10 },
+  http_reset: {},
+  sql_fixture: { table: "t", rows: "[]" },
+  sql_read: { table: "t" },
+  sql_clear: {},
+  fs_fixture: { path: "a.txt", content: "hi" },
+  fs_read: { path: "a.txt" },
+  fs_watch: { path: "a.txt", timeout_ms: 10 },
+  fs_reset: { path: "a.txt" },
+  tcp_send: { target: "test_tcp", data: "aGVsbG8=" },
+  tcp_watch: { target: "test_tcp", timeout_ms: 10 },
+  ws_server_send: { target: "srv", data: "hi" },
+  ws_server_watch: { target: "srv", timeout_ms: 10 },
+  ws_server_reset: { target: "srv" },
+  ws_client_send: { name: "refusing", data: "hi" },
+  ws_client_watch: { name: "refusing", timeout_ms: 10 },
+  unix_send: { data: "hi" },
+  unix_watch: { target: "nope", timeout_ms: 10 },
+  proof_begin: { test_name: "mcp every-tool" },
+  proof_end: {},
+  proof_save: {},
+};
+
+/**
+ * @description Build the MCP server over one shared probes instance. Tools
+ * address the instance's handle-based APIs: ws client tools resolve an open
+ * connection by name, unix_send connects, sends and disconnects per call.
+ * @param instance the shared probes instance the tools act on
+ * @param config startup config, consulted when a tool omits a parameter the
+ *   config can supply (unix client path); updated when the configure tool runs
+ */
+export function createMcpServer(instance: ProbesInstance, config: ProbesConfig): McpServer {
   const server = new McpServer({
     name: "@codery/probes",
-    version: "0.1.0",
+    version: packageJson.version,
   });
+
+  const wsClientHandles = new Map<string, WsConnectionHandle>();
+  let currentConfig = config;
 
   server.registerTool(
     "configure",
@@ -23,6 +76,7 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
     async ({ config: configStr }) => {
       const partial = JSON.parse(configStr);
       const merged = await instance.configure(partial);
+      currentConfig = merged;
       return {
         content: [{ type: "text" as const, text: JSON.stringify(merged, null, 2) }],
       };
@@ -55,7 +109,7 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
   );
 
   server.registerTool(
-    "http_put",
+    "http_fixture",
     {
       description:
         "Stage a response for the test HTTP server (server mode). The next incoming request receives this response.",
@@ -66,7 +120,7 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
       },
     },
     async ({ status, headers, body }) => {
-      await instance.http.put({
+      await instance.http.fixture({
         status,
         headers,
         body: body ? JSON.parse(body) : undefined,
@@ -124,7 +178,7 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
   );
 
   server.registerTool(
-    "sql_put",
+    "sql_fixture",
     {
       description:
         "Materialize a database table: drop existing table, recreate with inferred schema, insert provided rows. Empty rows drops table only. Schema inferred from first row: string->TEXT, number->REAL/INTEGER, boolean->INTEGER.",
@@ -135,7 +189,7 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
     },
     async ({ table, rows: rowsStr }) => {
       const rows = JSON.parse(rowsStr);
-      await instance.sql.put({ table, rows });
+      await instance.sql.fixture({ table, rows });
       return {
         content: [
           {
@@ -200,7 +254,7 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
   );
 
   server.registerTool(
-    "fs_put",
+    "fs_fixture",
     {
       description:
         "Write content to a file relative to configured root. Creates parent directories.",
@@ -210,7 +264,7 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
       },
     },
     async ({ path, content }) => {
-      await instance.fs.put({ path, content });
+      await instance.fs.fixture({ path, content });
       return {
         content: [{ type: "text" as const, text: `Written to ${path}` }],
       };
@@ -410,23 +464,25 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
     "ws_client_send",
     {
       description:
-        "Send a message to the WebSocket server on a client target. Use binary: true to send base64-encoded bytes as a binary frame.",
+        "Send a message over an open WebSocket client connection. Use binary: true to send base64-encoded bytes as a binary frame.",
       inputSchema: {
-        target: z.string().describe("WS client target name from config"),
+        name: z.string().describe("Name of an open WebSocket client connection"),
         data: z.string().describe("Message content (text) or base64-encoded bytes (if binary)"),
         binary: z.boolean().optional().describe("Send as binary frame (data is base64)"),
       },
     },
-    async ({ target, data, binary }) => {
+    async ({ name, data, binary }) => {
       if (!instance.ws.client) throw new Error("WS client interface not configured");
-      await instance.ws.client.send({ target, data, binary });
+      const handle = wsClientHandles.get(name);
+      if (!handle) throw new Error(`unknown connection ${name}`);
+      await instance.ws.client.send(handle, data, binary);
       return {
         content: [
           {
             type: "text" as const,
             text: binary
-              ? `Sent ${Buffer.from(data, "base64").length} bytes to ${target}`
-              : `Sent text message to ${target}`,
+              ? `Sent ${Buffer.from(data, "base64").length} bytes over ${name}`
+              : `Sent text message over ${name}`,
           },
         ],
       };
@@ -437,18 +493,20 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
     "ws_client_watch",
     {
       description:
-        "Wait for a WebSocket message from the server on a client target. Blocks until data arrives or timeout.",
+        "Wait for a WebSocket message on an open client connection. Blocks until data arrives or timeout.",
       inputSchema: {
-        target: z.string().describe("WS client target name from config"),
+        name: z.string().describe("Name of an open WebSocket client connection"),
         timeout_ms: z
           .number()
           .optional()
           .describe("Timeout in milliseconds (default 30000)"),
       },
     },
-    async ({ target, timeout_ms }) => {
+    async ({ name, timeout_ms }) => {
       if (!instance.ws.client) throw new Error("WS client interface not configured");
-      const iter = instance.ws.client.watch({ target, timeout_ms });
+      const handle = wsClientHandles.get(name);
+      if (!handle) throw new Error(`unknown connection ${name}`);
+      const iter = instance.ws.client.watch(handle, timeout_ms);
       const result = await iter[Symbol.asyncIterator]().next();
       if (result.done) {
         return {
@@ -459,28 +517,6 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(captured, null, 2) },
-        ],
-      };
-    }
-  );
-
-  server.registerTool(
-    "ws_client_reset",
-    {
-      description: "Clear buffered WebSocket messages for a client target.",
-      inputSchema: {
-        target: z.string().describe("WS client target name from config"),
-      },
-    },
-    async ({ target }) => {
-      if (!instance.ws.client) throw new Error("WS client interface not configured");
-      await instance.ws.client.reset({ target });
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: `WS client buffer cleared for ${target}`,
-          },
         ],
       };
     }
@@ -498,30 +534,24 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
       },
     },
     async ({ data, path, timeout_ms }) => {
-      const result = await instance.unix.send({ data, path, timeout_ms });
-      return {
-        content: [{ type: "text" as const, text: result }],
-      };
-    }
-  );
-
-  server.registerTool(
-    "unix_send_json",
-    {
-      description:
-        "Connect to a Unix socket, send a JSON object, and parse the JSON response.",
-      inputSchema: {
-        data: z.string().describe("JSON string to send"),
-        path: z.string().optional().describe("Unix socket path (uses configured client path if omitted)"),
-        timeout_ms: z.number().optional().describe("Timeout in milliseconds (default 30000)"),
-      },
-    },
-    async ({ data: dataStr, path, timeout_ms }) => {
-      const data = JSON.parse(dataStr);
-      const result = await instance.unix.send_json({ data, path, timeout_ms });
-      return {
-        content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
-      };
+      const socketPath = path ?? currentConfig.interfaces?.unix?.client?.path;
+      if (!socketPath) {
+        throw new Error("unix_send: no socket path given and no unix client configured");
+      }
+      const handle = await instance.unix.connect({ path: socketPath, timeout_ms });
+      try {
+        const result = await instance.unix.send(handle, data);
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: typeof result === "string" ? result : JSON.stringify(result, null, 2),
+            },
+          ],
+        };
+      } finally {
+        instance.unix.disconnect(handle);
+      }
     }
   );
 
@@ -553,7 +583,7 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
   );
 
   server.registerTool(
-    "record_begin",
+    "proof_begin",
     {
       description: "Start a new proof record entry for a test.",
       inputSchema: {
@@ -561,7 +591,7 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
       },
     },
     async ({ test_name }) => {
-      instance.record.begin({ test_name });
+      instance.proof.begin(test_name);
       return {
         content: [{ type: "text" as const, text: `Record started: ${test_name}` }],
       };
@@ -569,36 +599,42 @@ export async function startMcpServer(config: ProbesConfig): Promise<void> {
   );
 
   server.registerTool(
-    "record_end",
+    "proof_end",
     {
       description: "End the current proof record entry.",
-      inputSchema: {
-        result: z.enum(["pass", "fail"]).describe("Test result"),
-        error: z.string().optional().describe("Error message if result is fail"),
-      },
+      inputSchema: {},
     },
-    async ({ result, error }) => {
-      instance.record.end({ result, error });
+    async () => {
+      instance.proof.end();
       return {
-        content: [{ type: "text" as const, text: `Record ended: ${result}` }],
+        content: [{ type: "text" as const, text: "Record ended" }],
       };
     }
   );
 
   server.registerTool(
-    "record_write",
+    "proof_save",
     {
       description: "Generate proof records markdown report and write to configured output path.",
       inputSchema: {},
     },
     async () => {
-      await instance.record.write();
+      instance.proof.save();
       return {
         content: [{ type: "text" as const, text: "Proof records written" }],
       };
     }
   );
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  return server;
+}
+
+/**
+ * @description Start the probes MCP server on stdio (or a caller-supplied
+ * transport, for tests). Creates the shared probes instance from config.
+ */
+export async function startMcpServer(config: ProbesConfig, transport?: Transport): Promise<void> {
+  const instance = await probes(config);
+  const server = createMcpServer(instance, config);
+  await server.connect(transport ?? new StdioServerTransport());
 }
