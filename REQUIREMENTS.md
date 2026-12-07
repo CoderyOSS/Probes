@@ -306,6 +306,7 @@ Path traversal blocked at runtime via `safePath()` — resolves then checks pref
 | `send` | `(handle, data) → string \| unknown` | Send data, wait for the response, return it. Auto-detects JSON: an object data is JSON-stringified with `\n`, and the response is parsed as JSON (degrading to the raw string when parsing fails). |
 | `read` | `({ target?, after? }) → CaptureRead<CapturedUnixData>` | Every captured datagram on the named server target with `seq > after`, without consuming. |
 | `watch` | `({ target?, timeout_ms?, after? }) → AsyncIterable<CaptureEntry<CapturedUnixData>>` | Iterate a server target's ordered capture log. Default waits for the next datagram; pass `after` to replay. Default timeout 30s. |
+| `reset` | `({ target }) → void` | Clear the target's captured datagrams. |
 
 ### `p.proof`
 
