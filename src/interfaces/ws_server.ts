@@ -7,6 +7,10 @@ import {
   type CaptureRead,
 } from "../capture";
 
+/**
+ * @description The WebSocket server mock's actions: broadcast send to a
+ * target and the capture log's read/watch/reset over received messages.
+ */
 export interface WsServerActions {
   send: (params: { target: string; data: string; binary?: boolean }) => Promise<void>;
   read: (params?: {

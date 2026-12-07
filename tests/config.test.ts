@@ -112,6 +112,16 @@ describe("launcher config", () => {
     ).toThrow("launcher.ready_after_ms was removed");
   });
 
+  it("rejects interfaces.record, naming the proof block instead", () => {
+    expect(() =>
+      validateConfig({
+        interfaces: { record: { output_path: "proof.md", title: "T" } },
+      } as unknown as Parameters<typeof validateConfig>[0])
+    ).toThrow(
+      "interfaces.record was removed — proof records are configured with the top-level proof block"
+    );
+  });
+
   it("capture_limit must be positive", () => {
     expect(() => validateConfig({ interfaces: { capture_limit: 0 } })).toThrow();
     expect(() => validateConfig({ interfaces: { capture_limit: -3 } })).toThrow();

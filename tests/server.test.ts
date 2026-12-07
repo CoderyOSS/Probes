@@ -147,6 +147,26 @@ describe("mcp server tool surface", () => {
     }
   });
 
+  it("every parameter a description names in backticks exists in the tool's schema", async () => {
+    const tools = await client.listTools();
+    const marked = tools.tools.filter((t) => /`[^`]+`/.test(t.description ?? ""));
+    expect(marked.length).toBeGreaterThanOrEqual(5);
+
+    for (const tool of tools.tools) {
+      const properties =
+        (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+      for (const match of (tool.description ?? "").matchAll(/`([^`]+)`/g)) {
+        const param = match[1];
+        if (!(param in properties)) {
+          throw new Error(
+            `tool ${tool.name} description mentions \`${param}\` but inputSchema.properties ` +
+              `has no such key (keys: ${Object.keys(properties).join(", ") || "none"})`
+          );
+        }
+      }
+    }
+  });
+
   it("launch and stop answer through a real instance", async () => {
     const launched = await client.callTool({
       name: "launch",

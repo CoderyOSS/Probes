@@ -7,6 +7,11 @@ import {
   type CaptureRead,
 } from "../capture";
 
+/**
+ * @description The WebSocket client interface's actions: explicit connect to
+ * a handle, send/watch/disconnect by handle, and read/reset by connection
+ * name over the connection's capture log.
+ */
 export interface WsClientActions {
 	connect: (params: { name: string; url: string }) => Promise<WsConnectionHandle>;
 	disconnect: (handle: WsConnectionHandle) => void;

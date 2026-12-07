@@ -1,5 +1,10 @@
 import { Database, type Changes, type SQLQueryBindings } from "bun:sqlite";
 
+/**
+ * @description A wrapper around bun:sqlite that proxies every execution
+ * method and fires onQuery listeners after each one, so the SQL interface
+ * can turn every query into a proof event.
+ */
 export class SqliteWrapper {
 	private db: Database;
 	private listeners: Array<(sql: string, result: unknown) => void> = [];

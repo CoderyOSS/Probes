@@ -2,10 +2,19 @@ import type { ProofConfig, RecordEvent } from "./types";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
+/**
+ * @description Where interfaces push proof events: one typed sink, so probe
+ * code never touches the event list or the markdown writer.
+ */
 export interface RecordBuffer {
   push(event: RecordEvent): void;
 }
 
+/**
+ * @description The proof interface's actions: begin/end section grouping,
+ * save to the configured markdown file, and the buffer interfaces record
+ * events into.
+ */
 export interface RecordActions {
   begin: (name: string) => void;
   end: () => void;

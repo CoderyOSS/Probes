@@ -9,6 +9,10 @@ import {
   type CaptureRead,
 } from "../capture";
 
+/**
+ * @description The TCP interface's actions: broadcast send to a target and
+ * the capture log's read/watch over received chunks.
+ */
 export interface TcpActions {
   send: (params: { target: string; data: string }) => Promise<void>;
   read: (params?: {

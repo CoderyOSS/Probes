@@ -7,6 +7,10 @@ import {
   type CaptureRead,
 } from "../capture";
 
+/**
+ * @description The HTTP interface's actions: client send, server mock
+ * fixture/reset, and the capture log's read/watch over captured requests.
+ */
 export interface HttpActions {
   send: (params: {
     method: string;

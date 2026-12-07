@@ -43,8 +43,16 @@ export interface LaunchHooks {
   onExit?: (info: ExitInfo) => void;
 }
 
+/**
+ * @description The pid file's name, written next to the config while
+ * programs run and recovered from at startup.
+ */
 export const PID_FILE_NAME = ".probes-pids.json";
 
+/**
+ * @description One row of the pid file: a live program's pid and its
+ * registry name when known.
+ */
 export interface PidEntry {
   pid: number;
   name?: string;
@@ -64,6 +72,11 @@ function isPidEntry(value: unknown): value is PidEntry {
   );
 }
 
+/**
+ * @description The pid-file recorder: hooks that write each launched
+ * program's pid to the config directory's pid file and remove the row when
+ * it exits.
+ */
 export function pidRecorder(configDir: string): LaunchHooks {
   const path = join(configDir, PID_FILE_NAME);
   const read = (): PidEntry[] => {
@@ -92,6 +105,11 @@ export function pidRecorder(configDir: string): LaunchHooks {
 
 const RECOVER_TERM_WAIT_MS = 1000;
 
+/**
+ * @description Startup recovery: stop every program a previous session left
+ * in the pid file (one SIGTERM, then SIGKILL to survivors) and empty the
+ * file before anything new starts.
+ */
 export async function recoverPids(configDir: string): Promise<void> {
   const path = join(configDir, PID_FILE_NAME);
   if (!existsSync(path)) return;

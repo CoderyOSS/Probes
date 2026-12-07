@@ -11,6 +11,10 @@ import { join, resolve, dirname } from "node:path";
 import type { FsConfig } from "./types";
 import type { RecordBuffer } from "./record";
 
+/**
+ * @description The filesystem sandbox's actions: fixture, read, watch and
+ * reset, all confined to the configured root directory path.
+ */
 export interface FsActions {
   fixture: (params: { path: string; content: string }) => Promise<void>;
   read: (params: { path: string }) => Promise<string>;

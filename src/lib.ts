@@ -14,10 +14,20 @@ import { dirname } from "node:path";
 let _instance: ProbesInstanceImpl | null = null;
 let _initPromise: Promise<void> | null = null;
 
+/**
+ * @description Options for a probes instance: the directory the config was
+ * loaded from, where the pid file is kept when pid recording is on.
+ */
 export interface ProbesInstanceOptions {
   configDir?: string;
 }
 
+/**
+ * @description The concrete instance behind both entry points: wires the
+ * configured interfaces, the proof recorder and the launcher, tears only
+ * changed interfaces down on configure, and stops every started program on
+ * close.
+ */
 export class ProbesInstanceImpl implements ProbesInstance {
   private config: ProbesConfig;
   private configDir?: string;
@@ -288,6 +298,10 @@ if (typeof Bun !== "undefined" && !process.env.PROBES_SKIP_AUTOINIT) {
 }
 
 export { loadConfig, findConfigFile } from "./config";
+
+/**
+ * @description Re-export of the public config and instance types.
+ */
 export type { ProbesConfig, ProbesInstance } from "./interfaces/types";
 
 /**

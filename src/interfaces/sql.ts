@@ -5,6 +5,11 @@ import type { SqlConfig } from "./types";
 import type { RecordBuffer } from "./record";
 import { SqliteWrapper } from "./sql_wrapper";
 
+/**
+ * @description The SQL interface's actions: fixture tables or load them from
+ * a YAML file, read rows with where/order/limit, and clear by table, all
+ * tables, or the seeded tables only.
+ */
 export interface SqlActions {
   fixture: (params: any) => Promise<void>;
   read: (params: {

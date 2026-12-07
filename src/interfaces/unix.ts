@@ -30,6 +30,10 @@ interface ClientConnection {
 	}>;
 }
 
+/**
+ * @description The Unix interface's actions: client connect/send/disconnect
+ * over handles, and the server mock's log-backed read/watch/reset.
+ */
 export interface UnixActions<In = string, Out = string> {
 	connect: (params: { path: string; timeout_ms?: number }) => Promise<UnixConnectionHandle>;
 	disconnect: (handle: UnixConnectionHandle) => void;

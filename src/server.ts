@@ -213,7 +213,7 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "http_watch",
     {
       description:
-        "Wait for an incoming HTTP request on the test server (server mode). By default waits for the next request to arrive (requests captured earlier are not replayed); pass after to replay from a cursor (first request with seq greater than after). Blocks until one arrives or the timeout passes.",
+        "Wait for an incoming HTTP request on the test server (server mode). By default waits for the next request to arrive (requests captured earlier are not replayed); pass `after` to replay from a cursor (first request with seq greater than `after`). Blocks until one arrives or the timeout passes.",
       inputSchema: {
         timeout_ms: z.number().optional().describe("Timeout in milliseconds (default 30000)"),
         after: z
@@ -432,17 +432,21 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "tcp_watch",
     {
       description:
-        "Wait for incoming data on a TCP target. By default waits for the next chunk to arrive (chunks captured earlier are not replayed); pass after to replay from a cursor. Blocks until data arrives or timeout.",
+        "Wait for incoming data on a TCP `target`. By default waits for the next chunk to arrive (chunks captured earlier are not replayed); pass `after` to replay from a cursor. Blocks until data arrives or the timeout passes.",
       inputSchema: {
         target: z.string().describe("TCP target name from config"),
         timeout_ms: z
           .number()
           .optional()
           .describe("Timeout in milliseconds (default 30000)"),
+        after: z
+          .number()
+          .optional()
+          .describe("Replay cursor: only yield chunks with seq greater than this"),
       },
     },
-    async ({ target, timeout_ms }) => {
-      const iterator = instance.tcp.watch({ target, timeout_ms })[Symbol.asyncIterator]();
+    async ({ target, timeout_ms, after }) => {
+      const iterator = instance.tcp.watch({ target, timeout_ms, after })[Symbol.asyncIterator]();
       try {
         const result = await iterator.next();
         if (result.done) {
@@ -493,18 +497,22 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "ws_server_watch",
     {
       description:
-        "Wait for an incoming WebSocket message on a server target. By default waits for the next message to arrive (messages captured earlier are not replayed); pass after to replay from a cursor. Blocks until data arrives or timeout.",
+        "Wait for an incoming WebSocket message on a server `target`. By default waits for the next message to arrive (messages captured earlier are not replayed); pass `after` to replay from a cursor. Blocks until data arrives or the timeout passes.",
       inputSchema: {
         target: z.string().describe("WS server target name from config"),
         timeout_ms: z
           .number()
           .optional()
           .describe("Timeout in milliseconds (default 30000)"),
+        after: z
+          .number()
+          .optional()
+          .describe("Replay cursor: only yield messages with seq greater than this"),
       },
     },
-    async ({ target, timeout_ms }) => {
+    async ({ target, timeout_ms, after }) => {
       if (!instance.ws.server) throw new Error("WS server interface not configured");
-      const iterator = instance.ws.server.watch({ target, timeout_ms })[Symbol.asyncIterator]();
+      const iterator = instance.ws.server.watch({ target, timeout_ms, after })[Symbol.asyncIterator]();
       try {
         const result = await iterator.next();
         if (result.done) {
@@ -578,19 +586,23 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "ws_client_watch",
     {
       description:
-        "Wait for a WebSocket message on an open client connection. By default waits for the next message to arrive (messages captured earlier are not replayed); pass after to replay from a cursor. Blocks until data arrives or timeout.",
+        "Wait for a WebSocket message on an open client connection. By default waits for the next message to arrive (messages captured earlier are not replayed); pass `after` to replay from a cursor. Blocks until data arrives or the timeout passes.",
       inputSchema: {
         name: z.string().describe("Name of an open WebSocket client connection"),
         timeout_ms: z
           .number()
           .optional()
           .describe("Timeout in milliseconds (default 30000)"),
+        after: z
+          .number()
+          .optional()
+          .describe("Replay cursor: only yield messages with seq greater than this"),
       },
     },
-    async ({ name, timeout_ms }) => {
+    async ({ name, timeout_ms, after }) => {
       if (!instance.ws.client) throw new Error("WS client interface not configured");
       const handle = await resolveWsClientHandle(name);
-      const iterator = instance.ws.client.watch(handle, timeout_ms)[Symbol.asyncIterator]();
+      const iterator = instance.ws.client.watch(handle, timeout_ms, after)[Symbol.asyncIterator]();
       try {
         const result = await iterator.next();
         if (result.done) {
@@ -647,14 +659,18 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "unix_watch",
     {
       description:
-        "Wait for incoming data on a Unix socket server target. By default waits for the next datagram to arrive (datagrams captured earlier are not replayed); pass after to replay from a cursor. Blocks until data arrives or timeout.",
+        "Wait for incoming data on a Unix socket server `target`. By default waits for the next datagram to arrive (datagrams captured earlier are not replayed); pass `after` to replay from a cursor. Blocks until data arrives or the timeout passes.",
       inputSchema: {
         target: z.string().describe("Unix server target name from config"),
         timeout_ms: z.number().optional().describe("Timeout in milliseconds (default 30000)"),
+        after: z
+          .number()
+          .optional()
+          .describe("Replay cursor: only yield datagrams with seq greater than this"),
       },
     },
-    async ({ target, timeout_ms }) => {
-      const iterator = instance.unix.watch({ target, timeout_ms })[Symbol.asyncIterator]();
+    async ({ target, timeout_ms, after }) => {
+      const iterator = instance.unix.watch({ target, timeout_ms, after })[Symbol.asyncIterator]();
       try {
         const result = await iterator.next();
         if (result.done) {

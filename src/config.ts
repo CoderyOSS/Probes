@@ -52,6 +52,23 @@ function removedLauncherMessages(input: unknown): string[] {
   return [...found];
 }
 
+const REMOVED_INTERFACES_FIELDS: [string, string][] = [
+  [
+    "record",
+    "interfaces.record was removed — proof records are configured with the top-level proof block",
+  ],
+];
+
+function removedInterfacesMessages(input: unknown): string[] {
+  if (typeof input !== "object" || input === null) return [];
+  const interfaces = (input as { interfaces?: unknown }).interfaces;
+  if (typeof interfaces !== "object" || interfaces === null) return [];
+  const keys = Object.keys(interfaces);
+  return REMOVED_INTERFACES_FIELDS
+    .filter(([field]) => keys.includes(field))
+    .map(([, message]) => message);
+}
+
 const ProofSchema = z.object({
   output: z.string().default("proof-records.md"),
   title: z.string().optional(),
@@ -162,11 +179,6 @@ const UnixSchema = z.object({
   server: UnixServerSchema.optional(),
 });
 
-const RecordSchema = z.object({
-  output_path: z.string().min(1),
-  title: z.string().optional(),
-});
-
 const InterfacesSchema = z.object({
   http: HttpSchema.optional(),
   sql: SqlSchema.optional(),
@@ -174,7 +186,6 @@ const InterfacesSchema = z.object({
   tcp: TcpSchema.optional(),
   ws: WsSchema.optional(),
   unix: UnixSchema.optional(),
-  record: RecordSchema.optional(),
   capture_limit: z.number().int().positive().optional(),
 });
 
@@ -206,7 +217,7 @@ export function loadConfig(filePath: string): ProbesConfig {
  * Use this when you have an in-memory config object rather than a file.
  */
 export function validateConfig(input: unknown): ProbesConfig {
-  const removed = removedLauncherMessages(input);
+  const removed = [...removedLauncherMessages(input), ...removedInterfacesMessages(input)];
   if (removed.length > 0) {
     throw new Error(removed.join("; "));
   }
