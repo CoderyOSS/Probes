@@ -97,6 +97,7 @@ class ProbesInstanceImpl implements ProbesInstance {
     if (!this.tcpImpl) throw new Error("TCP interface not configured");
     return {
       send: (p) => this.tcpImpl!.send(p),
+      read: (p) => this.tcpImpl!.read(p),
       watch: (p) => this.tcpImpl!.watch(p),
     };
   }
@@ -112,6 +113,7 @@ class ProbesInstanceImpl implements ProbesInstance {
       } : undefined,
       server: this.wsServerImpl ? {
         send: (p) => this.wsServerImpl!.send(p),
+        read: (p) => this.wsServerImpl!.read(p),
         watch: (p) => this.wsServerImpl!.watch(p),
         reset: (p) => this.wsServerImpl!.reset(p),
       } : undefined,

@@ -2,13 +2,24 @@ import { createServer, type Socket } from "node:net";
 import type { TcpTargetConfig, CapturedTcpData } from "./types";
 import type { RecordBuffer } from "./record";
 import { resolveHandshake } from "./handshakes/index.js";
+import {
+  CaptureLog,
+  requireTarget,
+  type CaptureEntry,
+  type CaptureRead,
+} from "../capture";
 
 export interface TcpActions {
   send: (params: { target: string; data: string }) => Promise<void>;
+  read: (params?: {
+    target?: string;
+    after?: number;
+  }) => Promise<CaptureRead<CapturedTcpData>>;
   watch: (params: {
     target: string;
     timeout_ms?: number;
-  }) => AsyncIterable<CapturedTcpData>;
+    after?: number;
+  }) => AsyncIterable<CaptureEntry<CapturedTcpData>>;
   close: () => void;
 }
 
@@ -16,27 +27,31 @@ interface TargetState {
   name: string;
   server: ReturnType<typeof createServer>;
   sockets: Set<Socket>;
-  pendingResolve: ((value: CapturedTcpData) => void) | null;
-  pendingReject: ((reason: Error) => void) | null;
-  buffered: CapturedTcpData | null;
+  log: CaptureLog<CapturedTcpData>;
 }
 
 /**
  * @description Create TCP interface for mocking TCP servers.
- * Each target listens on a configured port and captures incoming data.
+ * Each target listens on a configured port and appends every incoming chunk
+ * to its capture log: read and watch never consume, and one proof record is
+ * made per captured chunk.
  */
-export function createTcpInterface(targets: TcpTargetConfig[], _record?: RecordBuffer): TcpActions {
+export function createTcpInterface(
+  targets: TcpTargetConfig[],
+  record?: RecordBuffer,
+  captureLimit = 10_000
+): TcpActions {
   const targetMap = new Map<string, TargetState>();
+  const logs = new Map<string, CaptureLog<CapturedTcpData>>();
 
   for (const targetConfig of targets) {
     const server = createServer();
+    const log = new CaptureLog<CapturedTcpData>(captureLimit);
     const state: TargetState = {
       name: targetConfig.name,
       server,
       sockets: new Set(),
-      pendingResolve: null,
-      pendingReject: null,
-      buffered: null,
+      log,
     };
 
     server.on("connection", async (socket: Socket) => {
@@ -61,13 +76,18 @@ export function createTcpInterface(targets: TcpTargetConfig[], _record?: RecordB
           remote: `${socket.remoteAddress}:${socket.remotePort}`,
         };
 
-        if (state.pendingResolve) {
-          state.pendingResolve(captured);
-          state.pendingResolve = null;
-          state.pendingReject = null;
-        } else {
-          state.buffered = captured;
-        }
+        state.log.append(captured);
+
+        record?.push({
+          kind: "recv",
+          time: new Date().toISOString(),
+          source: "tcp:data",
+          data: {
+            target: state.name,
+            remote: captured.remote,
+            data: Buffer.from(captured.data, "base64").toString("utf8"),
+          },
+        });
       });
 
       socket.on("close", () => {
@@ -84,6 +104,7 @@ export function createTcpInterface(targets: TcpTargetConfig[], _record?: RecordB
 
     server.listen(targetConfig.port, "127.0.0.1");
     targetMap.set(targetConfig.name, state);
+    logs.set(targetConfig.name, log);
   }
 
   return {
@@ -96,58 +117,18 @@ export function createTcpInterface(targets: TcpTargetConfig[], _record?: RecordB
       }
     },
 
+    async read(params?: { target?: string; after?: number }) {
+      const log = requireTarget(logs, params?.target, "tcp");
+      return log.read(params?.after);
+    },
+
     watch({
       target,
-      timeout_ms = 30000,
-    }): AsyncIterable<CapturedTcpData> {
-      const state = targetMap.get(target);
-      if (!state) throw new Error(`TCP target not found: ${target}`);
-
-      return {
-        [Symbol.asyncIterator]() {
-          return {
-            async next() {
-              if (state.buffered) {
-                const captured = state.buffered;
-                state.buffered = null;
-                return { value: captured, done: false };
-              }
-
-              return new Promise<{ value: CapturedTcpData; done: false }>(
-                (resolve, reject) => {
-                  const timer = setTimeout(() => {
-                    state.pendingResolve = null;
-                    state.pendingReject = null;
-                    reject(
-                      new Error(
-                        `Watch timeout: no data received within ${timeout_ms}ms`
-                      )
-                    );
-                  }, timeout_ms);
-
-                  state.pendingReject = (err: Error) => {
-                    clearTimeout(timer);
-                    reject(err);
-                  };
-
-                  state.pendingResolve = (captured: CapturedTcpData) => {
-                    clearTimeout(timer);
-                    resolve({ value: captured, done: false });
-                  };
-                }
-              );
-            },
-            async return() {
-              if (state.pendingReject) {
-                state.pendingReject(new Error("Watch cancelled"));
-                state.pendingResolve = null;
-                state.pendingReject = null;
-              }
-              return { value: undefined, done: true as const };
-            },
-          };
-        },
-      };
+      timeout_ms,
+      after,
+    }): AsyncIterable<CaptureEntry<CapturedTcpData>> {
+      const log = requireTarget(logs, target, "tcp");
+      return log.watch(after, timeout_ms);
     },
 
     close() {
@@ -155,11 +136,6 @@ export function createTcpInterface(targets: TcpTargetConfig[], _record?: RecordB
         for (const socket of state.sockets) {
           socket.destroy();
         }
-        if (state.pendingReject) {
-          state.pendingReject(new Error("TCP interface closed"));
-        }
-        state.pendingResolve = null;
-        state.pendingReject = null;
         state.server.close();
       }
       targetMap.clear();

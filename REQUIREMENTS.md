@@ -24,7 +24,7 @@ Every mock interaction is recorded as a timestamped proof event and written to m
 | **Proof origin** | Proof records originate only from probes code (sender-side and receiver-side). Application code never generates proof records. |
 | **Declarative configuration** | All interfaces declared in `probes.yml`. Framework provisions mocks and connects them. |
 | **Launcher integration** | Framework spawns the application under test and blocks until readiness (socket poll or timed wait). |
-| **Real-time observation** | Streaming interfaces (TCP, WebSocket, Unix) use single-entry buffers — latest data wins. If nothing is watching, data is lost. This is intentional: test code must be actively observing to capture. |
+| **Real-time observation** | Streaming interfaces (HTTP, TCP, WebSocket, Unix) append every arrival to an ordered, bounded capture log. Entries are kept in order until reset — the oldest drop once the bound is passed. `read` and `watch` never consume: nothing is lost when nothing is watching. |
 | **AI readability** | Every exported function, method, class, and interface carries a JSDoc `@description` explaining *why* and *when* to use it. Source code is documentation for AI agents. |
 
 ---
@@ -436,22 +436,23 @@ This is acceptable — filesystem operations are test setup/fixturing, not inter
 
 ## 8. AsyncIterable Watch Pattern
 
-Used by TCP, WebSocket (client and server), and Unix server interfaces.
+Used by the capture-log interfaces: HTTP, TCP, and the WebSocket server. The WebSocket client and the Unix server still use the legacy single-entry watch until they are migrated.
 
 ```ts
 // Usage
 for await (const msg of p.tcp.watch({ target: "redis_mock", timeout_ms: 5000 })) {
-  // msg is CapturedTcpData
+  // msg is a CaptureEntry<CapturedTcpData> — { seq, at, entry }
 }
 ```
 
 Implementation contract:
 
-1. **Buffered data returns immediately** — if data arrived before `watch()` was called, `next()` resolves synchronously.
-2. **No buffered data → Promise** — `next()` returns a promise that resolves on next data or rejects on timeout.
-3. **Single-entry buffer** — latest chunk wins. Multiple chunks before consumption lose earlier data.
-4. **Iterator `return()` cancels** — rejects any pending promise with a cancellation error.
-5. **Only one active watcher per target at a time.**
+1. **Ordered log** — every arrival is appended with the next `seq` and kept in order until `reset()`. The log is bounded: past the bound the oldest entries drop. Nothing is lost when nothing is watching.
+2. **Watch never consumes** — a watcher first replays every entry after its `after` cursor, then follows new arrivals. Any number of watchers may watch the same target; none drains the log for the others.
+3. **Read never consumes** — `read({ target?, after? })` returns every entry with `seq > after`, plus `next` (the cursor for the following read), `from` (the seq the window starts at), and `truncated`.
+4. **Timeout** — a `next()` that waits for a new entry and sees none within `timeout_ms` (default 30 000) rejects. Replayed entries resolve immediately; the timeout applies only to waiting.
+5. **Iterator `return()`** — stops that watcher only. The log keeps every entry.
+6. **Reset** — empties the log and restarts the count at 1; watchers keep following arrivals in the new epoch.
 
 ---
 

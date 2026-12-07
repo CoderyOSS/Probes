@@ -3,6 +3,7 @@ import { validateConfig } from "../src/config";
 import { createTcpInterface } from "../src/interfaces/tcp";
 import { resolveHandshake, getRegisteredHandshakes } from "../src/interfaces/handshakes/index";
 import { createConnection } from "node:net";
+import type { RecordEvent } from "../src/interfaces/types";
 
 describe("tcp config validation", () => {
   it("accepts valid tcp config", () => {
@@ -83,10 +84,10 @@ describe("tcp raw interface", () => {
       });
 
       const result = await watchPromise;
-      expect(result.value.data).toBeDefined();
-      const decoded = Buffer.from(result.value.data, "base64").toString();
+      expect(result.value.entry.data).toBeDefined();
+      const decoded = Buffer.from(result.value.entry.data, "base64").toString();
       expect(decoded).toBe("hello tcp");
-      expect(result.value.remote).toContain("127.0.0.1");
+      expect(result.value.entry.remote).toContain("127.0.0.1");
     } finally {
       tcp.close();
     }
@@ -164,8 +165,8 @@ describe("tcp raw interface", () => {
 
       const resA = await iterA;
       const resB = await iterB;
-      expect(Buffer.from(resA.value.data, "base64").toString()).toBe("aaa");
-      expect(Buffer.from(resB.value.data, "base64").toString()).toBe("bbb");
+      expect(Buffer.from(resA.value.entry.data, "base64").toString()).toBe("aaa");
+      expect(Buffer.from(resB.value.entry.data, "base64").toString()).toBe("bbb");
     } finally {
       tcp.close();
     }
@@ -351,6 +352,128 @@ describe("postgresql handshake", () => {
 
       const zPos = response.indexOf(0x5a);
       expect(zPos).toBeGreaterThan(-1);
+    } finally {
+      tcp.close();
+    }
+  });
+});
+
+describe("tcp capture log", () => {
+  it("two messages with no watcher are both returned by the next read", async () => {
+    const tcp = createTcpInterface([{ name: "log_a", port: 29021 }]);
+
+    try {
+      const c1 = createConnection({ port: 29021, host: "127.0.0.1" }, () => {
+        c1.write(Buffer.from("first"));
+        setTimeout(() => c1.destroy(), 50);
+      });
+      await new Promise((r) => setTimeout(r, 80));
+      const c2 = createConnection({ port: 29021, host: "127.0.0.1" }, () => {
+        c2.write(Buffer.from("second"));
+        setTimeout(() => c2.destroy(), 50);
+      });
+      await new Promise((r) => setTimeout(r, 80));
+
+      const read = await tcp.read({ target: "log_a" });
+      expect(read.entries).toHaveLength(2);
+      expect(read.entries.map((e) => e.seq)).toEqual([1, 2]);
+      expect(read.next).toBe(2);
+      expect(
+        read.entries.map((e) => Buffer.from(e.entry.data, "base64").toString())
+      ).toEqual(["first", "second"]);
+    } finally {
+      tcp.close();
+    }
+  });
+
+  it("watch does not consume", async () => {
+    const tcp = createTcpInterface([{ name: "log_b", port: 29022 }]);
+
+    try {
+      const client = createConnection({ port: 29022, host: "127.0.0.1" }, () => {
+        client.write(Buffer.from("pending"));
+        setTimeout(() => client.destroy(), 50);
+      });
+      await new Promise((r) => setTimeout(r, 80));
+
+      const iterator = tcp.watch({ target: "log_b", timeout_ms: 250 })[
+        Symbol.asyncIterator
+      ]();
+      const seen = await iterator.next();
+      if (seen.done) throw new Error("expected the pending message");
+      expect(
+        Buffer.from(seen.value.entry.data, "base64").toString()
+      ).toBe("pending");
+      await iterator.return?.();
+
+      const read = await tcp.read({ target: "log_b" });
+      expect(read.entries).toHaveLength(1);
+      expect(
+        Buffer.from(read.entries[0].entry.data, "base64").toString()
+      ).toBe("pending");
+    } finally {
+      tcp.close();
+    }
+  });
+
+  it("target is required when several", async () => {
+    const tcp = createTcpInterface([
+      { name: "alpha", port: 29023 },
+      { name: "beta", port: 29024 },
+    ]);
+
+    try {
+      await expect(tcp.read()).rejects.toThrow(
+        "target required; tcp has: alpha, beta"
+      );
+    } finally {
+      tcp.close();
+    }
+  });
+
+  it("read with after returns only later entries", async () => {
+    const tcp = createTcpInterface([{ name: "log_c", port: 29025 }]);
+
+    try {
+      const senders = ["one", "two", "three"];
+      for (const payload of senders) {
+        const c = createConnection({ port: 29025, host: "127.0.0.1" }, () => {
+          c.write(Buffer.from(payload));
+          setTimeout(() => c.destroy(), 50);
+        });
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      const read = await tcp.read({ target: "log_c", after: 2 });
+      expect(read.entries).toHaveLength(1);
+      expect(read.entries[0].seq).toBe(3);
+      expect(read.next).toBe(3);
+      expect(
+        Buffer.from(read.entries[0].entry.data, "base64").toString()
+      ).toBe("three");
+    } finally {
+      tcp.close();
+    }
+  });
+
+  it("each entry makes a proof record", async () => {
+    const events: RecordEvent[] = [];
+    const tcp = createTcpInterface([{ name: "log_d", port: 29026 }], {
+      push: (event: RecordEvent) => events.push(event),
+    });
+
+    try {
+      const payloads = ["aaa", "bbb"];
+      for (const payload of payloads) {
+        const c = createConnection({ port: 29026, host: "127.0.0.1" }, () => {
+          c.write(Buffer.from(payload));
+          setTimeout(() => c.destroy(), 50);
+        });
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      const recvs = events.filter((event) => event.kind === "recv");
+      expect(recvs).toHaveLength(2);
     } finally {
       tcp.close();
     }

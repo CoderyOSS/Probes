@@ -212,7 +212,15 @@ export interface ProbesInstance {
   };
   tcp: {
     send: (params: { target: string; data: string }) => Promise<void>;
-    watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedTcpData>;
+    read: (params?: {
+      target?: string;
+      after?: number;
+    }) => Promise<CaptureRead<CapturedTcpData>>;
+    watch: (params: {
+      target: string;
+      timeout_ms?: number;
+      after?: number;
+    }) => AsyncIterable<CaptureEntry<CapturedTcpData>>;
   };
   ws: {
     client?: {
@@ -223,7 +231,15 @@ export interface ProbesInstance {
     };
     server?: {
       send: (params: { target: string; data: string; binary?: boolean }) => Promise<void>;
-      watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedWsMessage>;
+      read: (params?: {
+        target?: string;
+        after?: number;
+      }) => Promise<CaptureRead<CapturedWsMessage>>;
+      watch: (params: {
+        target: string;
+        timeout_ms?: number;
+        after?: number;
+      }) => AsyncIterable<CaptureEntry<CapturedWsMessage>>;
       reset: (params: { target: string }) => Promise<void>;
     };
   };

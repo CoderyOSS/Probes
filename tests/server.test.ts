@@ -40,7 +40,7 @@ const EXPECTED_CLEAN_ERRORS: Record<string, string> = {
   fs_read: "FS interface not configured",
   fs_watch: "FS interface not configured",
   fs_reset: "FS interface not configured",
-  tcp_watch: "Watch timeout: no data received within 10ms",
+  tcp_watch: "watch timeout: no entry within 10ms",
   ws_server_send: "WS server interface not configured",
   ws_server_watch: "WS server interface not configured",
   ws_server_reset: "WS server interface not configured",

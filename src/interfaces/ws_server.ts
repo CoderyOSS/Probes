@@ -1,12 +1,23 @@
 import type { WsServerTargetConfig, CapturedWsMessage } from "./types";
 import type { RecordBuffer } from "./record";
+import {
+  CaptureLog,
+  requireTarget,
+  type CaptureEntry,
+  type CaptureRead,
+} from "../capture";
 
 export interface WsServerActions {
   send: (params: { target: string; data: string; binary?: boolean }) => Promise<void>;
+  read: (params?: {
+    target?: string;
+    after?: number;
+  }) => Promise<CaptureRead<CapturedWsMessage>>;
   watch: (params: {
     target: string;
     timeout_ms?: number;
-  }) => AsyncIterable<CapturedWsMessage>;
+    after?: number;
+  }) => AsyncIterable<CaptureEntry<CapturedWsMessage>>;
   reset: (params: { target: string }) => Promise<void>;
   close: () => void;
 }
@@ -15,26 +26,30 @@ interface TargetState {
   name: string;
   server: ReturnType<typeof Bun.serve>;
   sockets: Set<any>;
-  pendingResolve: ((value: CapturedWsMessage) => void) | null;
-  pendingReject: ((reason: Error) => void) | null;
-  buffered: CapturedWsMessage | null;
+  log: CaptureLog<CapturedWsMessage>;
 }
 
 /**
  * @description Create WebSocket server interface for mocking WebSocket servers.
- * Each target listens on a configured port and captures incoming WebSocket connections.
+ * Each target listens on a configured port and appends every incoming message
+ * to its capture log: read and watch never consume, and one proof record is
+ * made per captured message.
  */
-export function createWsServerInterface(targets: WsServerTargetConfig[], _record?: RecordBuffer): WsServerActions {
+export function createWsServerInterface(
+  targets: WsServerTargetConfig[],
+  record?: RecordBuffer,
+  captureLimit = 10_000
+): WsServerActions {
   const targetMap = new Map<string, TargetState>();
+  const logs = new Map<string, CaptureLog<CapturedWsMessage>>();
 
   for (const targetConfig of targets) {
+    const log = new CaptureLog<CapturedWsMessage>(captureLimit);
     const state: TargetState = {
       name: targetConfig.name,
       server: null as any,
       sockets: new Set(),
-      pendingResolve: null,
-      pendingReject: null,
-      buffered: null,
+      log,
     };
 
     const server = Bun.serve({
@@ -63,13 +78,19 @@ export function createWsServerInterface(targets: WsServerTargetConfig[], _record
             type: isBinary ? "binary" : "text",
           };
 
-          if (state.pendingResolve) {
-            state.pendingResolve(captured);
-            state.pendingResolve = null;
-            state.pendingReject = null;
-          } else {
-            state.buffered = captured;
-          }
+          state.log.append(captured);
+
+          record?.push({
+            kind: "recv",
+            time: new Date().toISOString(),
+            source: "ws:message",
+            data: {
+              target: state.name,
+              remote: captured.remote,
+              type: captured.type,
+              data: captured.type === "text" ? captured.data : captured.data_base64,
+            },
+          });
         },
         close(ws: any) {
           state.sockets.delete(ws);
@@ -79,6 +100,7 @@ export function createWsServerInterface(targets: WsServerTargetConfig[], _record
 
     state.server = server;
     targetMap.set(targetConfig.name, state);
+    logs.set(targetConfig.name, log);
   }
 
   return {
@@ -97,64 +119,23 @@ export function createWsServerInterface(targets: WsServerTargetConfig[], _record
       }
     },
 
+    async read(params?: { target?: string; after?: number }) {
+      const log = requireTarget(logs, params?.target, "ws.server");
+      return log.read(params?.after);
+    },
+
     watch({
       target,
-      timeout_ms = 30000,
-    }): AsyncIterable<CapturedWsMessage> {
-      const state = targetMap.get(target);
-      if (!state) throw new Error(`WS target not found: ${target}`);
-
-      return {
-        [Symbol.asyncIterator]() {
-          return {
-            async next() {
-              if (state.buffered) {
-                const captured = state.buffered;
-                state.buffered = null;
-                return { value: captured, done: false };
-              }
-
-              return new Promise<{ value: CapturedWsMessage; done: false }>(
-                (resolve, reject) => {
-                  const timer = setTimeout(() => {
-                    state.pendingResolve = null;
-                    state.pendingReject = null;
-                    reject(
-                      new Error(
-                        `Watch timeout: no message received within ${timeout_ms}ms`
-                      )
-                    );
-                  }, timeout_ms);
-
-                  state.pendingReject = (err: Error) => {
-                    clearTimeout(timer);
-                    reject(err);
-                  };
-
-                  state.pendingResolve = (captured: CapturedWsMessage) => {
-                    clearTimeout(timer);
-                    resolve({ value: captured, done: false });
-                  };
-                }
-              );
-            },
-            async return() {
-              if (state.pendingReject) {
-                state.pendingReject(new Error("Watch cancelled"));
-              }
-              state.pendingResolve = null;
-              state.pendingReject = null;
-              return { value: undefined, done: true as const };
-            },
-          };
-        },
-      };
+      timeout_ms,
+      after,
+    }): AsyncIterable<CaptureEntry<CapturedWsMessage>> {
+      const log = requireTarget(logs, target, "ws.server");
+      return log.watch(after, timeout_ms);
     },
 
     async reset({ target }) {
-      const state = targetMap.get(target);
-      if (!state) throw new Error(`WS target not found: ${target}`);
-      state.buffered = null;
+      const log = requireTarget(logs, target, "ws.server");
+      log.reset();
     },
 
     close() {
@@ -162,11 +143,6 @@ export function createWsServerInterface(targets: WsServerTargetConfig[], _record
         for (const ws of state.sockets) {
           ws.close();
         }
-        if (state.pendingReject) {
-          state.pendingReject(new Error("WS interface closed"));
-        }
-        state.pendingResolve = null;
-        state.pendingReject = null;
         state.server.stop();
       }
       targetMap.clear();

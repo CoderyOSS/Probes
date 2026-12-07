@@ -107,6 +107,6 @@ describe("probes() factory", () => {
     });
 
     const result = await watchPromise;
-    expect(Buffer.from(result.value.data, "base64").toString()).toBe("lib test");
+    expect(Buffer.from(result.value.entry.data, "base64").toString()).toBe("lib test");
   });
 });
