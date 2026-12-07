@@ -230,10 +230,9 @@ interfaces:
 |--------|-----------|-------------|
 | `send` | `({ method, path, headers?, body? }) → HttpResponse` | Send HTTP request from probes to the app under test. Auto-detects JSON body (sets content-type). Records send + response proof events. |
 | `fixture` | `({ status, headers?, body? }) → void` | Stage a mock response for the HTTP server. Next incoming request receives this response. Single-shot — consumed once, then 503. |
-| `read` | `() → CapturedRequest[]` | Drain captured requests from the HTTP server buffer. Returns and clears accumulated requests. |
-| `watch` | `({ timeout_ms? }) → CapturedRequest` | Block until an HTTP request arrives. Default timeout 30s. Only one watcher at a time. |
+| `read` | `({ after? }) → CaptureRead<CapturedHttpEntry>` | Every captured request with `seq > after`, without consuming. Returns `entries`, `next` (cursor for the following read), `from` and `truncated`. |
+| `watch` | `({ after?, timeout_ms? }) → AsyncIterable<CaptureEntry<CapturedHttpEntry>>` | Iterate the server's ordered capture log. Default waits for the next arrival; pass `after` to replay. Default timeout 30s. Any number of watchers; iterator `return()` stops only that watcher. |
 | `reset` | `() → void` | Clear captured requests and staged response. |
-| `raw` | library-native objects | Direct access to `Bun.serve` instance and global `fetch`. API is library-specific. |
 
 Auto-inject `content-type: application/json` on `send()` when body is an object and no content-type header is set.
 
@@ -244,7 +243,6 @@ Auto-inject `content-type: application/json` on `send()` when body is an object 
 | `fixture` | `({ table, rows, force_schema? })` or `({ file }) → void` | Seed a table with data. With `force_schema`: drops existing table, creates with inferred column types. Without: throws if table doesn't exist. `file` variant reads YAML (keys = tables, values = row arrays). |
 | `read` | `({ table, where?, order_by?, limit? }) → Record<string, unknown>[]` | SELECT * with optional WHERE (AND chained), ORDER BY, LIMIT. Returns `[]` if table doesn't exist. |
 | `clear` | `({ table } \| { all } \| no params) → void` | DELETE FROM a specific table, all non-sqlite tables, or only previously seeded tables. |
-| `raw` | `Database` instance | Direct access to the SQLite wrapper. |
 
 Column type inference for `fixture` with `force_schema`:
 
@@ -266,7 +264,6 @@ NOT NULL constraint added when value is non-null. Booleans stored as 0/1. Object
 | `read` | `({ path }) → string` | Read UTF-8 file. Throws if not found. |
 | `watch` | `({ path, timeout_ms? }) → string` | Watch a file for content changes using `node:fs.watch`. Default timeout 5s. Returns new content. |
 | `reset` | `({ path? }) → void` | Delete a specific file/directory, or wipe and recreate the entire root. |
-| `raw` | `{ root: string }` | Direct access to root directory path. |
 
 Path traversal blocked at runtime via `safePath()` — resolves then checks prefix matches root.
 
@@ -275,8 +272,8 @@ Path traversal blocked at runtime via `safePath()` — resolves then checks pref
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `send` | `({ target, data }) → void` | Broadcast base64-decoded payload to all connected sockets on the named target. Silent no-op if no clients connected. |
-| `watch` | `({ target, timeout_ms? }) → AsyncIterable<CapturedTcpData>` | Iterate received data. Single-entry buffer — latest chunk wins. Cancels on iterator `return()`. Default timeout 30s. |
-| `raw` | `{ servers, sockets }` | Direct access to `net.Server` and `net.Socket` objects. |
+| `read` | `({ target?, after? }) → CaptureRead<CapturedTcpData>` | Every captured chunk with `seq > after` on the named target (required when it holds several), without consuming. |
+| `watch` | `({ target?, timeout_ms?, after? }) → AsyncIterable<CaptureEntry<CapturedTcpData>>` | Iterate the target's ordered capture log. Default waits for the next chunk; pass `after` to replay. Cancels on iterator `return()`. Default timeout 30s. |
 
 ### `p.ws`
 
@@ -286,32 +283,29 @@ Path traversal blocked at runtime via `safePath()` — resolves then checks pref
 |--------|-----------|-------------|
 | `connect` | `({ name, url }) → WsConnectionHandle` | Open a WebSocket client connection. Returns a handle passed to subsequent methods. |
 | `disconnect` | `(handle) → void` | Close the connection. |
-| `send` | `(handle, { data, binary? }) → void` | Send text or binary (base64-decoded) message. Throws if handle is not connected. |
-| `watch` | `(handle, { timeout_ms? }) → AsyncIterable<CapturedWsMessage>` | Iterate received messages. AsyncIterable pattern. |
-| `reset` | `(handle) → void` | Clear buffered message for this connection. |
+| `send` | `(handle, data, binary?) → void` | Send text or, with `binary`, base64-decoded bytes. Throws if the handle is not connected. |
+| `read` | `({ name?, after? }) → CaptureRead<CapturedWsMessage>` | Every captured message on the named connection with `seq > after`, without consuming. |
+| `watch` | `(handle, timeout_ms?, after?) → AsyncIterable<CapturedWsMessage>` | Iterate the connection's captured messages. Default waits for the next arrival; pass `after` to replay. Default timeout 30s. |
+| `reset` | `({ name }) → void` | Clear the named connection's captured messages. |
 
 #### `p.ws.server`
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `disconnect` | `(handle) → void` | Close a specific client connection. |
-| `send` | `(handle, { data, binary? }) → void` | Send text or binary (base64-decoded) to a specific client. |
-| `watch` | `(handle, { timeout_ms? }) → AsyncIterable<CapturedWsMessage>` | Iterate messages from a specific client. |
-| `reset` | `(handle) → void` | Clear buffered message for this client. |
-
-#### `p.ws.raw`
-
-Direct access to `Map<string, WebSocket>` (client) and `Map<string, Bun.Server>` (server). Library-specific API.
+| `send` | `({ target, data, binary? }) → void` | Send text or, with `binary`, base64-decoded bytes to every client connected to the named target. |
+| `read` | `({ target?, after? }) → CaptureRead<CapturedWsMessage>` | Every captured message on the named target with `seq > after`, without consuming. |
+| `watch` | `({ target, timeout_ms?, after? }) → AsyncIterable<CaptureEntry<CapturedWsMessage>>` | Iterate the target's ordered capture log. Default waits for the next arrival; pass `after` to replay. Default timeout 30s. |
+| `reset` | `({ target }) → void` | Clear the target's captured messages. |
 
 ### `p.unix`
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `connect` | `({ path }) → UnixConnectionHandle` | Open a persistent Unix socket connection. Returns a handle. |
+| `connect` | `({ path, timeout_ms? }) → UnixConnectionHandle` | Open a persistent Unix socket connection. Returns a handle. |
 | `disconnect` | `(handle) → void` | Close the connection. |
-| `send` | `(handle, { data }) → string` | Send data, wait for response, return response string. Auto-detects JSON: if data is an object, JSON-stringifies with `\n`, parses response as JSON (degrades gracefully to string if parse fails). |
-| `watch` | `(handle, { timeout_ms? }) → AsyncIterable<CapturedUnixData>` | Iterate server-pushed data. AsyncIterable pattern. |
-| `raw` | library-native objects | Direct access to `net.Socket` (client) and `Bun.Listener` (server). |
+| `send` | `(handle, data) → string \| unknown` | Send data, wait for the response, return it. Auto-detects JSON: an object data is JSON-stringified with `\n`, and the response is parsed as JSON (degrading to the raw string when parsing fails). |
+| `read` | `({ target?, after? }) → CaptureRead<CapturedUnixData>` | Every captured datagram on the named server target with `seq > after`, without consuming. |
+| `watch` | `({ target?, timeout_ms?, after? }) → AsyncIterable<CaptureEntry<CapturedUnixData>>` | Iterate a server target's ordered capture log. Default waits for the next datagram; pass `after` to replay. Default timeout 30s. |
 
 ### `p.proof`
 
@@ -534,21 +528,11 @@ The probes SQL interface registers a proof record listener that pushes `recv` ev
 
 ---
 
-## 12. `.raw` Property
+## 12. Escape Hatches
 
-Every interface exposes a `.raw` property with library-native objects for escape-hatch operations:
+There is no `.raw` property: the public surface (section 5) is the interface methods, and library-native objects are not exposed.
 
-| Interface | `.raw` contents |
-|-----------|----------------|
-| `p.http` | `{ server: Bun.Server \| null, fetch: typeof fetch }` |
-| `p.sql` | `SqliteWrapper` instance |
-| `p.fs` | `{ root: string }` — sandbox root path |
-| `p.tcp` | `{ servers: Map<string, net.Server>, sockets: Map<string, Set<net.Socket>> }` |
-| `p.ws` | `{ client: Map<string, WebSocket>, server: Map<string, Bun.Server> }` |
-| `p.unix` | `{ clientSockets: Map<handle, net.Socket>, serverListeners: Map<string, Bun.Listener> }` |
-
-The `.raw` API is library-specific — not unified across interfaces.
-Used when probes interface methods don't cover a specific operation.
+The one escape hatch is `http.use(adapter)` — replace HTTP methods with a partial adapter and get the patched surface back, for stubbing or wrapping sends in tests. Every other interface is used only through its documented methods.
 
 ---
 
@@ -599,7 +583,7 @@ On handshake failure: socket destroyed, connection terminated.
 
 ## 16. Implementation Status
 
-This document defines target state. The code now matches it except where noted:
+This document defines target state; the table records what the code implements:
 
 | Requirement | Status |
 |-------------|--------|
@@ -611,5 +595,5 @@ This document defines target state. The code now matches it except where noted:
 | SQLite query wrapper with `onQuery()` | **Met** — `SqliteWrapper` (better-sqlite3) backs the SQL interface and exposes `onQuery`. |
 | Proof records on all SQL queries | **Met** — the wrapper's `onQuery` records every query, reads included. |
 | Backward-compatible flat keys | **Met** — no flat-key migration; removed launcher fields are refused by name. |
-| Legacy `interfaces.record` config key | **Partial** — the schema still accepts `interfaces.record` but nothing reads it; `proof` is the config block. |
-| JSDoc on all exports | **Partial** — functions and classes carry `@description`; several type declarations in `interfaces/types.ts` do not. |
+| Legacy `interfaces.record` config key | **Met** — the key is refused by name (`interfaces.record was removed — proof records are configured with the top-level proof block`); `proof` is the config block. |
+| JSDoc on all exports | **Met** — every exported type, interface, class, function and const across `src/` carries a `@description`. |
