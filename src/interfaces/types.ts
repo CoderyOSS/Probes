@@ -208,13 +208,13 @@ export interface ProbesInstance {
     watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedTcpData>;
   };
   ws: {
-    client: {
+    client?: {
       connect: (params: { name: string; url: string }) => Promise<WsConnectionHandle>;
       disconnect: (handle: WsConnectionHandle) => void;
       send: (handle: WsConnectionHandle, data: string | unknown, binary?: boolean) => Promise<void>;
       watch: (handle: WsConnectionHandle, timeout_ms?: number) => AsyncIterable<CapturedWsMessage>;
     };
-    server: {
+    server?: {
       send: (params: { target: string; data: string; binary?: boolean }) => Promise<void>;
       watch: (params: { target: string; timeout_ms?: number }) => AsyncIterable<CapturedWsMessage>;
       reset: (params: { target: string }) => Promise<void>;

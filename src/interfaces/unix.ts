@@ -1,12 +1,12 @@
 import type { UnixClientConfig, UnixServerConfig, UnixServerTargetConfig, CapturedUnixData, UnixConnectionHandle } from "./types";
 import type { RecordBuffer } from "./record";
-import type { Socket, TCPSocketListener } from "bun";
+import type { Socket, UnixSocketListener } from "bun";
 import { randomUUID } from "node:crypto";
 
 interface TargetState {
 	name: string;
 	path: string;
-	listener: TCPSocketListener<unknown>;
+	listener: UnixSocketListener<undefined>;
 	sockets: Set<Socket<unknown>>;
 	buffered: CapturedUnixData | null;
 	pendingResolve: ((value: CapturedUnixData) => void) | null;
@@ -99,7 +99,7 @@ export function createUnixInterface(config: {
 		}
 	}
 
-	async function connect({ path, timeout_ms = 30000 }): Promise<UnixConnectionHandle> {
+	async function connect({ path, timeout_ms = 30000 }: { path: string; timeout_ms?: number }): Promise<UnixConnectionHandle> {
 		const id = randomUUID();
 		const connId = `unix:${id}`;
 
@@ -185,6 +185,7 @@ export function createUnixInterface(config: {
 		if (!conn || !conn.socket) {
 			throw new Error("Unix connection not established or already closed");
 		}
+		const socket = conn.socket;
 
 		const payload = typeof data === "object" ? JSON.stringify(data) + "\n" : String(data);
 		const isJsonRequest = typeof data === "object";
@@ -228,14 +229,14 @@ export function createUnixInterface(config: {
 				isJson: isJsonRequest,
 			});
 
-			conn.socket.write(Buffer.from(payload));
+			socket.write(Buffer.from(payload));
 		});
 	}
 
 	function watch({
 		target,
 		timeout_ms = 30000,
-	}): AsyncIterable<CapturedUnixData> {
+	}: { target: string; timeout_ms?: number }): AsyncIterable<CapturedUnixData> {
 		const state = targetMap.get(target);
 		if (!state) throw new Error(`Unix target not found: ${target}`);
 

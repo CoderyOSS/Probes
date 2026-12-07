@@ -18,6 +18,7 @@ export interface HttpActions {
   watch: (params?: { timeout_ms?: number }) => Promise<CapturedRequest>;
   reset: () => Promise<void>;
   close: () => void;
+  use: <In, Out>(adapter: Partial<HttpActions>) => HttpActions;
 }
 
 /**
@@ -218,7 +219,7 @@ export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): 
 
     use<In, Out>(adapter: Partial<HttpActions>): HttpActions {
       const self = this;
-      return {
+      const adapted: HttpActions = {
         send: adapter.send
           ? (p) => adapter.send!(p)
           : (p) => self.send(p),
@@ -237,7 +238,9 @@ export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): 
         close: adapter.close
           ? () => adapter.close!()
           : () => self.close(),
+        use: (next: Partial<HttpActions>) => self.use({ ...adapted, ...next }),
       };
+      return adapted;
     },
   };
 }

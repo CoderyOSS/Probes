@@ -248,7 +248,8 @@ async function autoInit(): Promise<void> {
       config.launcher.poll_timeout_ms ?? 10000,
     );
   } else if (config.launcher?.ready_after_ms) {
-    await new Promise((r) => setTimeout(r, config.launcher.ready_after_ms));
+    const readyAfterMs = config.launcher.ready_after_ms;
+    await new Promise((r) => setTimeout(r, readyAfterMs));
   }
 
   const saveAndCleanup = () => {

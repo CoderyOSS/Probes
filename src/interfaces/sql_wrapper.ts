@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { Database, type Changes, type SQLQueryBindings } from "bun:sqlite";
 
 export class SqliteWrapper {
 	private db: Database;
@@ -19,34 +19,28 @@ export class SqliteWrapper {
 	}
 
 	prepare(sql: string) {
-		const stmt = this.db.prepare(sql);
+		const stmt = this.db.prepare<unknown, SQLQueryBindings[]>(sql);
 		const self = this;
 		return {
-			all(...args: unknown[]) {
+			all(...args: SQLQueryBindings[]) {
 				const result = stmt.all(...args);
 				self.notify(sql, result);
 				return result;
 			},
-			run(...args: unknown[]) {
+			run(...args: SQLQueryBindings[]) {
 				const result = stmt.run(...args);
 				self.notify(sql, result);
 				return result;
 			},
-			get(...args: unknown[]) {
+			get(...args: SQLQueryBindings[]) {
 				const result = stmt.get(...args);
 				self.notify(sql, result);
 				return result;
 			},
-			get columns() {
-				return stmt.columns;
-			},
-			get params() {
-				return stmt.params;
-			},
 		};
 	}
 
-	exec(sql: string): void {
+	exec(sql: string): Changes {
 		const result = this.db.exec(sql);
 		this.notify(sql, { changes: "batch" });
 		return result;
@@ -58,10 +52,6 @@ export class SqliteWrapper {
 
 	close(): void {
 		this.db.close();
-	}
-
-	get readonly(): boolean {
-		return this.db.readonly;
 	}
 
 	get inTransaction(): boolean {
