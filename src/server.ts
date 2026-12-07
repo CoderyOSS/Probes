@@ -5,6 +5,7 @@ import { z } from "zod";
 import { probes } from "./lib.js";
 import packageJson from "../package.json";
 import type {
+  CapturedHttpEntry,
   CapturedTcpData,
   CapturedUnixData,
   CapturedWsMessage,
@@ -150,15 +151,22 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "http_watch",
     {
       description:
-        "Wait for an incoming HTTP request on the test server (server mode). Blocks until a request arrives or timeout.",
+        "Wait for an incoming HTTP request on the test server (server mode). Returns the first captured request after the cursor — requests already captured are replayed. Blocks until one arrives or the timeout passes.",
       inputSchema: {
         timeout_ms: z.number().optional().describe("Timeout in milliseconds (default 30000)"),
       },
     },
     async ({ timeout_ms }) => {
-      const req = await instance.http.watch({ timeout_ms });
+      const iter = instance.http.watch({ timeout_ms });
+      const result = await iter[Symbol.asyncIterator]().next();
+      if (result.done) {
+        return {
+          content: [{ type: "text" as const, text: "Watch ended" }],
+        };
+      }
+      const captured: CapturedHttpEntry = result.value.entry;
       return {
-        content: [{ type: "text" as const, text: JSON.stringify(req, null, 2) }],
+        content: [{ type: "text" as const, text: JSON.stringify(captured, null, 2) }],
       };
     }
   );

@@ -1,6 +1,11 @@
-import type { HttpConfig, HttpResponse, CapturedRequest } from "./types";
+import type { HttpConfig, HttpResponse, CapturedHttpEntry } from "./types";
 import type { RecordBuffer } from "./record";
-import { RequestBuffer } from "../utils/state";
+import {
+  CaptureLog,
+  requireTarget,
+  type CaptureEntry,
+  type CaptureRead,
+} from "../capture";
 
 export interface HttpActions {
   send: (params: {
@@ -14,8 +19,11 @@ export interface HttpActions {
     headers?: Record<string, string>;
     body?: unknown;
   }) => Promise<void>;
-  read: () => Promise<CapturedRequest[]>;
-  watch: (params?: { timeout_ms?: number }) => Promise<CapturedRequest>;
+  read: (params?: { after?: number }) => Promise<CaptureRead<CapturedHttpEntry>>;
+  watch: (params?: {
+    after?: number;
+    timeout_ms?: number;
+  }) => AsyncIterable<CaptureEntry<CapturedHttpEntry>>;
   reset: () => Promise<void>;
   close: () => void;
   use: <In, Out>(adapter: Partial<HttpActions>) => HttpActions;
@@ -23,16 +31,22 @@ export interface HttpActions {
 
 /**
  * @description Create HTTP interface for sending requests and mocking server responses.
- * Client mode sends requests to app under test. Server mode captures incoming requests.
+ * Client mode sends requests to app under test. Server mode captures incoming requests
+ * onto a capture log: read and watch never consume, each request keeps its URL and
+ * parsed query, and one proof record is made per request.
  */
-export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): HttpActions {
-  const buffer = new RequestBuffer();
+export function createHttpInterface(
+  config: HttpConfig,
+  record?: RecordBuffer,
+  captureLimit = 10_000
+): HttpActions {
+  const log = new CaptureLog<CapturedHttpEntry>(captureLimit);
+  const logs = new Map<string, CaptureLog<CapturedHttpEntry>>([["http", log]]);
   let stagedResponse: {
     status: number;
     headers: Record<string, string>;
     body: unknown;
   } | null = null;
-  let pendingWatch: ((req: CapturedRequest) => void) | null = null;
   let serverInstance: ReturnType<typeof Bun.serve> | null = null;
 
   if (config.server) {
@@ -44,15 +58,18 @@ export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): 
             ? await req.text()
             : null;
 
-        const captured: CapturedRequest = {
+        const parsed = new URL(req.url);
+        const captured: CapturedHttpEntry = {
           method: req.method,
-          path: new URL(req.url).pathname,
+          path: parsed.pathname,
+          url: parsed.pathname + parsed.search,
+          query: Object.fromEntries(parsed.searchParams.entries()),
           headers: Object.fromEntries(req.headers.entries()),
           body,
           timestamp: Date.now(),
         };
 
-        buffer.push(captured);
+        log.append(captured);
 
         record?.push({
           kind: "recv",
@@ -65,11 +82,6 @@ export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): 
             body: captured.body,
           }],
         });
-
-        if (pendingWatch) {
-          pendingWatch(captured);
-          pendingWatch = null;
-        }
 
         if (stagedResponse) {
           const headers = new Headers();
@@ -178,35 +190,19 @@ export function createHttpInterface(config: HttpConfig, record?: RecordBuffer): 
       });
     },
 
-    async read() {
-      return buffer.drain();
+    async read(params?: { after?: number }) {
+      const target = requireTarget(logs, undefined, "http");
+      return target.read(params?.after);
     },
 
-    async watch(params) {
-      const timeout_ms = params?.timeout_ms ?? 30000;
-
-      const existing = buffer.drain();
-      if (existing.length > 0) return existing[0];
-
-      return new Promise<CapturedRequest>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pendingWatch = null;
-          reject(
-            new Error(
-              `Watch timeout: no request received within ${timeout_ms}ms`
-            )
-          );
-        }, timeout_ms);
-
-        pendingWatch = (req) => {
-          clearTimeout(timer);
-          resolve(req);
-        };
-      });
+    watch(params?: { after?: number; timeout_ms?: number }) {
+      const target = requireTarget(logs, undefined, "http");
+      return target.watch(params?.after, params?.timeout_ms);
     },
 
     async reset() {
-      buffer.clear();
+      const target = requireTarget(logs, undefined, "http");
+      target.reset();
       stagedResponse = null;
     },
 

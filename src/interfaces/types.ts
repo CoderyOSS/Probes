@@ -1,3 +1,5 @@
+import type { CaptureEntry, CaptureRead } from "../capture";
+
 export interface LauncherConfig {
   command: string;
   ready_socket?: string;
@@ -152,6 +154,11 @@ export interface CapturedRequest {
   timestamp: number;
 }
 
+export interface CapturedHttpEntry extends CapturedRequest {
+  url: string;
+  query: Record<string, string>;
+}
+
 export interface HttpResponse {
   status: number;
   headers: Record<string, string>;
@@ -179,8 +186,8 @@ export interface ProbesInstance {
       headers?: Record<string, string>;
       body?: unknown;
     }) => Promise<void>;
-    read: () => Promise<CapturedRequest[]>;
-    watch: (params?: { timeout_ms?: number }) => Promise<CapturedRequest>;
+    read: (params?: { after?: number }) => Promise<CaptureRead<CapturedHttpEntry>>;
+    watch: (params?: { after?: number; timeout_ms?: number }) => AsyncIterable<CaptureEntry<CapturedHttpEntry>>;
     reset: () => Promise<void>;
     use: <In, Out>(adapter: Partial<ProbesInstance["http"]>) => ProbesInstance["http"];
   };

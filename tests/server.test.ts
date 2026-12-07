@@ -32,7 +32,7 @@ const RENAMED_TOOLS = [
 
 const EXPECTED_CLEAN_ERRORS: Record<string, string> = {
   http_send: "HTTP client not configured",
-  http_watch: "Watch timeout: no request received within 10ms",
+  http_watch: "watch timeout: no entry within 10ms",
   sql_fixture: "SQL interface not configured",
   sql_read: "SQL interface not configured",
   sql_clear: "SQL interface not configured",
