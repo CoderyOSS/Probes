@@ -158,7 +158,7 @@ describe("unix server mode", () => {
 
       await new Promise((r) => setTimeout(r, 100));
 
-      const iter = p.unix.watch({ target: "buf-test", timeout_ms: 250 });
+      const iter = p.unix.watch({ target: "buf-test", after: 0, timeout_ms: 250 });
       const result = await iter[Symbol.asyncIterator]().next();
       expect(result.done).toBe(false);
       expect(Buffer.from(result.value!.entry.data, "base64").toString()).toBe(
@@ -241,7 +241,7 @@ describe("unix capture log", () => {
       await writeDatagram("/tmp/unix-log-b.sock", "pending");
       await new Promise((r) => setTimeout(r, 100));
 
-      const iterator = unix.watch({ target: "log_b", timeout_ms: 250 })[
+      const iterator = unix.watch({ target: "log_b", after: 0, timeout_ms: 250 })[
         Symbol.asyncIterator
       ]();
       const seen = await iterator.next();

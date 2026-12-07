@@ -46,15 +46,18 @@ import { p } from "@codery/probes";
 
 `PROBES_SKIP_AUTOINIT` environment variable disables auto-discovery and auto-init.
 
-### No other exports
+### The isolated factory: `probes()`
 
-The following exports exist in the current codebase but are **not part of the intended design**.
-They confuse AI agents and lead to tests that fail to generate proof records.
-They will be removed:
+Besides `p`, the package exports one factory:
 
-- `probes()` — isolated factory without auto-save
-- `probesSession()` — redundant manual init
-- `group()` — reference-counted shared pool
+```ts
+import { probes } from "@codery/probes";
+```
+
+`probes(config)` validates the config, creates an isolated instance, and
+returns it WITHOUT auto-save — call `.proof.save()` yourself. It is for tests
+that need an instance apart from `p`. `probesSession()` and `group()` do not
+exist in this codebase and must not be invented.
 
 ### bun test caveat
 
@@ -462,7 +465,7 @@ for await (const msg of p.tcp.watch({ target: "redis_mock", timeout_ms: 5000 }))
 Implementation contract:
 
 1. **Ordered log** — every arrival is appended with the next `seq` and kept in order until `reset()`. The log is bounded: past the bound the oldest entries drop. Nothing is lost when nothing is watching.
-2. **Watch never consumes** — a watcher first replays every entry after its `after` cursor, then follows new arrivals. Any number of watchers may watch the same target; none drains the log for the others.
+2. **Watch never consumes** — by default a watcher waits for the next arrival: its cursor starts at the log's end when `watch` is called. Pass `after` to replay every entry with `seq > after` first. Any number of watchers may watch the same target; none drains the log for the others.
 3. **Read never consumes** — `read({ target?, after? })` returns every entry with `seq > after`, plus `next` (the cursor for the following read), `from` (the seq the window starts at), and `truncated`.
 4. **Timeout** — a `next()` that waits for a new entry and sees none within `timeout_ms` (default 30 000) rejects. Replayed entries resolve immediately; the timeout applies only to waiting.
 5. **Iterator `return()`** — stops that watcher only. The log keeps every entry.
@@ -596,17 +599,17 @@ On handshake failure: socket destroyed, connection terminated.
 
 ## 16. Implementation Status
 
-This document defines target state. Current implementation diverges in these areas:
+This document defines target state. The code now matches it except where noted:
 
 | Requirement | Status |
 |-------------|--------|
-| Single export `p` | **Diverges** — `probes()`, `probesSession()`, `group()` exist and must be removed |
-| `fixture()` method name | **Diverges** — currently `put()` on HTTP, SQL, and FS interfaces |
-| JSON auto-detection in `send()` | **Diverges** — Unix has separate `send_json()` method that must be merged into `send()` |
-| Connection handle pattern | **Diverges** — Unix `send()` creates a connection per call, WS client auto-connects in init |
-| `connect()` / `disconnect()` on persistent interfaces | **Diverges** — not implemented on Unix client or WS client |
-| SQLite query wrapper with `onQuery()` | **Diverges** — uses raw `bun:sqlite` without wrapper |
-| Proof records on all SQL queries | **Diverges** — `read()` does not record events, HTTP server SQL endpoint records manually |
-| Backward-compatible flat keys | **Diverges** — flat key migration exists in config validation, must be removed |
-| Legacy `interfaces.record` migration | **Diverges** — auto-migration exists, must be removed |
-| JSDoc on all exports | **Diverges** — most exports lack JSDoc |
+| Single export `p` | **Met** — `p` for test suites; `probes()` is the documented isolated factory (no auto-save). `probesSession()` and `group()` do not exist. |
+| `fixture()` method name | **Met** — `fixture()` on HTTP, SQL, and FS; no `put()` anywhere. |
+| JSON auto-detection in `send()` | **Met** — Unix `send()` JSON-encodes objects and parses JSON replies; no `send_json()`. |
+| Connection handle pattern | **Met** — Unix and WS client use explicit `connect()`/`disconnect()` handles; the WS client does not auto-connect in init. |
+| `connect()` / `disconnect()` on persistent interfaces | **Met** — implemented on Unix and WS client. |
+| SQLite query wrapper with `onQuery()` | **Met** — `SqliteWrapper` (better-sqlite3) backs the SQL interface and exposes `onQuery`. |
+| Proof records on all SQL queries | **Met** — the wrapper's `onQuery` records every query, reads included. |
+| Backward-compatible flat keys | **Met** — no flat-key migration; removed launcher fields are refused by name. |
+| Legacy `interfaces.record` config key | **Partial** — the schema still accepts `interfaces.record` but nothing reads it; `proof` is the config block. |
+| JSDoc on all exports | **Partial** — functions and classes carry `@description`; several type declarations in `interfaces/types.ts` do not. |

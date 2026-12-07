@@ -396,7 +396,7 @@ describe("tcp capture log", () => {
       });
       await new Promise((r) => setTimeout(r, 80));
 
-      const iterator = tcp.watch({ target: "log_b", timeout_ms: 250 })[
+      const iterator = tcp.watch({ target: "log_b", after: 0, timeout_ms: 250 })[
         Symbol.asyncIterator
       ]();
       const seen = await iterator.next();

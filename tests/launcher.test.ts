@@ -256,4 +256,22 @@ describe("launcher", () => {
 			await p.close();
 		}
 	});
+
+	test("generated names skip names already in use", async () => {
+		const launcher = createLauncher();
+		const named = await launcher.launch({
+			cmd: ["sleep", "30"],
+			name: "program-1",
+		});
+		try {
+			const unnamed = await launcher.launch({ cmd: ["sleep", "30"] });
+			try {
+				expect(unnamed.name).toBe("program-2");
+			} finally {
+				await unnamed.stop();
+			}
+		} finally {
+			await named.stop();
+		}
+	});
 });

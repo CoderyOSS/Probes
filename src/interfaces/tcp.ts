@@ -15,8 +15,8 @@ export interface TcpActions {
     target?: string;
     after?: number;
   }) => Promise<CaptureRead<CapturedTcpData>>;
-  watch: (params: {
-    target: string;
+  watch: (params?: {
+    target?: string;
     timeout_ms?: number;
     after?: number;
   }) => AsyncIterable<CaptureEntry<CapturedTcpData>>;
@@ -122,13 +122,13 @@ export function createTcpInterface(
       return log.read(params?.after);
     },
 
-    watch({
-      target,
-      timeout_ms,
-      after,
+    watch(params?: {
+      target?: string;
+      timeout_ms?: number;
+      after?: number;
     }): AsyncIterable<CaptureEntry<CapturedTcpData>> {
-      const log = requireTarget(logs, target, "tcp");
-      return log.watch(after, timeout_ms);
+      const log = requireTarget(logs, params?.target, "tcp");
+      return log.watch(params?.after, params?.timeout_ms);
     },
 
     close() {

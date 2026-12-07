@@ -213,7 +213,7 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "http_watch",
     {
       description:
-        "Wait for an incoming HTTP request on the test server (server mode). Returns the first captured request with seq greater than after (default: the log's start) — requests already captured are replayed. Blocks until one arrives or the timeout passes.",
+        "Wait for an incoming HTTP request on the test server (server mode). By default waits for the next request to arrive (requests captured earlier are not replayed); pass after to replay from a cursor (first request with seq greater than after). Blocks until one arrives or the timeout passes.",
       inputSchema: {
         timeout_ms: z.number().optional().describe("Timeout in milliseconds (default 30000)"),
         after: z
@@ -223,17 +223,21 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
       },
     },
     async ({ timeout_ms, after }) => {
-      const iter = instance.http.watch({ timeout_ms, after });
-      const result = await iter[Symbol.asyncIterator]().next();
-      if (result.done) {
+      const iterator = instance.http.watch({ timeout_ms, after })[Symbol.asyncIterator]();
+      try {
+        const result = await iterator.next();
+        if (result.done) {
+          return {
+            content: [{ type: "text" as const, text: "Watch ended" }],
+          };
+        }
+        const captured: CapturedHttpEntry = result.value.entry;
         return {
-          content: [{ type: "text" as const, text: "Watch ended" }],
+          content: [{ type: "text" as const, text: JSON.stringify(captured, null, 2) }],
         };
+      } finally {
+        await iterator.return?.();
       }
-      const captured: CapturedHttpEntry = result.value.entry;
-      return {
-        content: [{ type: "text" as const, text: JSON.stringify(captured, null, 2) }],
-      };
     }
   );
 
@@ -428,7 +432,7 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "tcp_watch",
     {
       description:
-        "Wait for incoming data on a TCP target. Blocks until data arrives or timeout.",
+        "Wait for incoming data on a TCP target. By default waits for the next chunk to arrive (chunks captured earlier are not replayed); pass after to replay from a cursor. Blocks until data arrives or timeout.",
       inputSchema: {
         target: z.string().describe("TCP target name from config"),
         timeout_ms: z
@@ -438,19 +442,23 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
       },
     },
     async ({ target, timeout_ms }) => {
-      const iter = instance.tcp.watch({ target, timeout_ms });
-      const result = await iter[Symbol.asyncIterator]().next();
-      if (result.done) {
+      const iterator = instance.tcp.watch({ target, timeout_ms })[Symbol.asyncIterator]();
+      try {
+        const result = await iterator.next();
+        if (result.done) {
+          return {
+            content: [{ type: "text" as const, text: "Watch ended" }],
+          };
+        }
+        const captured: CapturedTcpData = result.value.entry;
         return {
-          content: [{ type: "text" as const, text: "Watch ended" }],
+          content: [
+            { type: "text" as const, text: JSON.stringify(captured, null, 2) },
+          ],
         };
+      } finally {
+        await iterator.return?.();
       }
-      const captured: CapturedTcpData = result.value.entry;
-      return {
-        content: [
-          { type: "text" as const, text: JSON.stringify(captured, null, 2) },
-        ],
-      };
     }
   );
 
@@ -485,7 +493,7 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "ws_server_watch",
     {
       description:
-        "Wait for an incoming WebSocket message on a server target. Blocks until data arrives or timeout.",
+        "Wait for an incoming WebSocket message on a server target. By default waits for the next message to arrive (messages captured earlier are not replayed); pass after to replay from a cursor. Blocks until data arrives or timeout.",
       inputSchema: {
         target: z.string().describe("WS server target name from config"),
         timeout_ms: z
@@ -496,19 +504,23 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     },
     async ({ target, timeout_ms }) => {
       if (!instance.ws.server) throw new Error("WS server interface not configured");
-      const iter = instance.ws.server.watch({ target, timeout_ms });
-      const result = await iter[Symbol.asyncIterator]().next();
-      if (result.done) {
+      const iterator = instance.ws.server.watch({ target, timeout_ms })[Symbol.asyncIterator]();
+      try {
+        const result = await iterator.next();
+        if (result.done) {
+          return {
+            content: [{ type: "text" as const, text: "Watch ended" }],
+          };
+        }
+        const captured: CapturedWsMessage = result.value.entry;
         return {
-          content: [{ type: "text" as const, text: "Watch ended" }],
+          content: [
+            { type: "text" as const, text: JSON.stringify(captured, null, 2) },
+          ],
         };
+      } finally {
+        await iterator.return?.();
       }
-      const captured: CapturedWsMessage = result.value.entry;
-      return {
-        content: [
-          { type: "text" as const, text: JSON.stringify(captured, null, 2) },
-        ],
-      };
     }
   );
 
@@ -566,7 +578,7 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "ws_client_watch",
     {
       description:
-        "Wait for a WebSocket message on an open client connection. Blocks until data arrives or timeout.",
+        "Wait for a WebSocket message on an open client connection. By default waits for the next message to arrive (messages captured earlier are not replayed); pass after to replay from a cursor. Blocks until data arrives or timeout.",
       inputSchema: {
         name: z.string().describe("Name of an open WebSocket client connection"),
         timeout_ms: z
@@ -578,19 +590,23 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     async ({ name, timeout_ms }) => {
       if (!instance.ws.client) throw new Error("WS client interface not configured");
       const handle = await resolveWsClientHandle(name);
-      const iter = instance.ws.client.watch(handle, timeout_ms);
-      const result = await iter[Symbol.asyncIterator]().next();
-      if (result.done) {
+      const iterator = instance.ws.client.watch(handle, timeout_ms)[Symbol.asyncIterator]();
+      try {
+        const result = await iterator.next();
+        if (result.done) {
+          return {
+            content: [{ type: "text" as const, text: "Watch ended" }],
+          };
+        }
+        const captured: CapturedWsMessage = result.value;
         return {
-          content: [{ type: "text" as const, text: "Watch ended" }],
+          content: [
+            { type: "text" as const, text: JSON.stringify(captured, null, 2) },
+          ],
         };
+      } finally {
+        await iterator.return?.();
       }
-      const captured: CapturedWsMessage = result.value;
-      return {
-        content: [
-          { type: "text" as const, text: JSON.stringify(captured, null, 2) },
-        ],
-      };
     }
   );
 
@@ -631,26 +647,30 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     "unix_watch",
     {
       description:
-        "Wait for incoming data on a Unix socket server target. Blocks until data arrives or timeout.",
+        "Wait for incoming data on a Unix socket server target. By default waits for the next datagram to arrive (datagrams captured earlier are not replayed); pass after to replay from a cursor. Blocks until data arrives or timeout.",
       inputSchema: {
         target: z.string().describe("Unix server target name from config"),
         timeout_ms: z.number().optional().describe("Timeout in milliseconds (default 30000)"),
       },
     },
     async ({ target, timeout_ms }) => {
-      const iter = instance.unix.watch({ target, timeout_ms });
-      const result = await iter[Symbol.asyncIterator]().next();
-      if (result.done) {
+      const iterator = instance.unix.watch({ target, timeout_ms })[Symbol.asyncIterator]();
+      try {
+        const result = await iterator.next();
+        if (result.done) {
+          return {
+            content: [{ type: "text" as const, text: "Watch ended" }],
+          };
+        }
+        const captured: CapturedUnixData = result.value.entry;
         return {
-          content: [{ type: "text" as const, text: "Watch ended" }],
+          content: [
+            { type: "text" as const, text: JSON.stringify(captured, null, 2) },
+          ],
         };
+      } finally {
+        await iterator.return?.();
       }
-      const captured: CapturedUnixData = result.value.entry;
-      return {
-        content: [
-          { type: "text" as const, text: JSON.stringify(captured, null, 2) },
-        ],
-      };
     }
   );
 
@@ -774,10 +794,14 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
 
 /**
  * @description Start the probes MCP server on stdio (or a caller-supplied
- * transport, for tests). Creates the shared probes instance from config.
+ * transport, for tests). Creates the shared probes instance from config and
+ * closes it when the connection ends, stopping every launched program.
  */
 export async function startMcpServer(config: ProbesConfig, transport?: Transport): Promise<void> {
   const instance = await probes(config);
   const server = createMcpServer(instance, config);
+  server.server.onclose = () => {
+    void instance.close().catch(() => {});
+  };
   await server.connect(transport ?? new StdioServerTransport());
 }

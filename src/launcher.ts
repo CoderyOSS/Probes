@@ -328,7 +328,12 @@ export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Laun
   }
 
   async function launch(options: LaunchOptions): Promise<LaunchedProgram> {
-    const name = options.name ?? `program-${++generated}`;
+    let name = options.name ?? `program-${++generated}`;
+    if (options.name === undefined) {
+      while (live.has(name)) {
+        name = `program-${++generated}`;
+      }
+    }
     if (live.has(name)) {
       throw new Error(`launch: a program named "${name}" is already running`);
     }

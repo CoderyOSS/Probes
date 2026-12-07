@@ -12,7 +12,7 @@ export interface WsClientActions {
 	disconnect: (handle: WsConnectionHandle) => void;
 	send: (handle: WsConnectionHandle, data: string | unknown, binary?: boolean) => Promise<void>;
 	read: (params?: { name?: string; after?: number }) => Promise<CaptureRead<CapturedWsMessage>>;
-	watch: (handle: WsConnectionHandle, timeout_ms?: number) => AsyncIterable<CapturedWsMessage>;
+	watch: (handle: WsConnectionHandle, timeout_ms?: number, after?: number) => AsyncIterable<CapturedWsMessage>;
 	reset: (params: { name: string }) => Promise<void>;
 	close: () => void;
 }
@@ -149,13 +149,13 @@ export async function createWsClientInterface(
 		return log.read(params?.after);
 	}
 
-	function watch(handle: WsConnectionHandle, timeout_ms = 30000): AsyncIterable<CapturedWsMessage> {
+	function watch(handle: WsConnectionHandle, timeout_ms = 30000, after?: number): AsyncIterable<CapturedWsMessage> {
 		const state = connections.get(handle.id);
 		if (!state) throw new Error(`WS connection not found: ${handle.id}`);
 		const log = logs.get(state.name);
 		if (!log) throw new Error(`WS connection not found: ${handle.name}`);
 
-		const inner = log.watch(0, timeout_ms)[Symbol.asyncIterator]();
+		const inner = log.watch(after, timeout_ms)[Symbol.asyncIterator]();
 		return {
 			[Symbol.asyncIterator]() {
 				return {

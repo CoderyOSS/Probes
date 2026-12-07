@@ -231,10 +231,17 @@ describe("WS client interface", () => {
 				name: "mock_server",
 				url: `ws://127.0.0.1:${MOCK_WS_PORT}`,
 			});
+			serverMessages = [];
+			await p.ws.client!.send(conn, "open-ping");
+			await new Promise<void>((resolve) => {
+				const check = () =>
+					serverMessages.some((m) => m.data === "open-ping") ? resolve() : setTimeout(check, 10);
+				check();
+			});
 			mockSocket.send("held");
 			await new Promise((r) => setTimeout(r, 100));
 
-			const iterator = p.ws.client!.watch(conn, 250)[Symbol.asyncIterator]();
+			const iterator = p.ws.client!.watch(conn, 250, 0)[Symbol.asyncIterator]();
 			const seen = await iterator.next();
 			if (seen.done) throw new Error("expected the held message");
 			expect(seen.value.data).toBe("held");

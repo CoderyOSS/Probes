@@ -165,6 +165,39 @@ describe("http server mode", () => {
     }
   });
 
+  it("burst, then watch with no after, then read: watch sees only the next arrival", async () => {
+    http = createHttpInterface({
+      server: { port: 19884 },
+    });
+
+    try {
+      await http.fixture({ status: 200, body: "ok" });
+      await fetch("http://localhost:19884/one");
+      await fetch("http://localhost:19884/two");
+      await fetch("http://localhost:19884/three");
+
+      const iterator = http.watch({ timeout_ms: 500 })[Symbol.asyncIterator]();
+      const pending = iterator.next();
+      await fetch("http://localhost:19884/fourth");
+
+      const result = await pending;
+      if (result.done) throw new Error("expected a captured request");
+      expect(result.value.seq).toBe(4);
+      expect(result.value.entry.path).toBe("/fourth");
+      await iterator.return?.();
+
+      const read = await http.read();
+      expect(read.entries.map((e) => e.entry.path)).toEqual([
+        "/one",
+        "/two",
+        "/three",
+        "/fourth",
+      ]);
+    } finally {
+      http.close();
+    }
+  });
+
   it("reset clears captured requests", async () => {
     http = createHttpInterface({
       server: { port: 19883 },

@@ -60,7 +60,7 @@ Every interface that receives data — the HTTP server mock, TCP, the WebSocket 
 
 - Each entry is `{ seq, at, entry }`; `seq` counts from 1 and restarts at `reset`.
 - `read({ target?, after? })` returns every entry with `seq > after` as `{ entries, next, truncated, from }` — `next` is the cursor for the following read; `truncated` says the log passed its bound and `from` where the returned window starts. Reading consumes nothing.
-- `watch(...)` returns an async iterable that first replays every entry after `after`, then follows new arrivals; it consumes nothing and rejects if a wait sees no arrival within `timeout_ms` (default 30000). Any number of watchers may share one log.
+- `watch(...)` returns an async iterable that by default waits for the next entry — the cursor starts at the log's end when `watch` is called, so entries captured earlier are not replayed. Pass `after` to replay every entry with `seq > after` before following new arrivals. It consumes nothing and rejects if a wait sees no arrival within `timeout_ms` (default 30000). Any number of watchers may share one log.
 - `reset` empties the log and restarts the count at 1; watchers keep following arrivals.
 - The bound is `interfaces.capture_limit` entries (default 10000); past it the oldest drop.
 
@@ -77,7 +77,7 @@ Methods below live on `p` (or on an instance from `probes()`, the isolated facto
 | `p.http.send({ method, path, headers?, body? })` → `{ status, headers, body }` | Send a request to the configured `client.base_url`; object bodies get `content-type: application/json`. |
 | `p.http.fixture({ status, headers?, body? })` | Stage the response the mock server returns to the next incoming request; single-shot, then 503. |
 | `p.http.read({ after? })` | Read captured requests without consuming; entries carry `method`, `path`, `url` (path + query), `query`, `headers`, `body`. |
-| `p.http.watch({ after?, timeout_ms? })` | AsyncIterable over captured requests (replay, then follow). |
+| `p.http.watch({ after?, timeout_ms? })` | AsyncIterable over captured requests (by default follows new arrivals; pass `after` to replay from a cursor). |
 | `p.http.reset()` | Empty the log and clear the staged response. |
 | `p.http.use(adapter)` | Wrap or replace individual methods; returns the adapted interface. |
 
@@ -120,7 +120,7 @@ Connects to external WebSocket servers. Connections are explicit: `connect` retu
 | `p.ws.client.disconnect(handle)` | Close it. |
 | `p.ws.client.send(handle, data, binary?)` | Send a text frame, an object (JSON-stringified), or with `binary: true` a base64-decoded binary frame. |
 | `p.ws.client.read({ name?, after? })` | Read a connection's log without consuming; the name may be omitted only when exactly one connection is open. A log stays readable after disconnect, until the instance closes. |
-| `p.ws.client.watch(handle, timeout_ms?)` | AsyncIterable over received messages. |
+| `p.ws.client.watch(handle, timeout_ms?, after?)` | AsyncIterable over received messages (by default the next message; pass `after` to replay). |
 | `p.ws.client.reset({ name })` | Empty a connection's log. |
 
 Text messages carry `data`; binary ones carry `data_base64`; both carry `type` (`"text"` / `"binary"`), `timestamp`, and `remote`.

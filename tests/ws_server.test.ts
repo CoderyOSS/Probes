@@ -184,7 +184,7 @@ describe("ws server capture log", () => {
     await new Promise((r) => setTimeout(r, 100));
     ws.close();
 
-    const iterator = q.ws.server!.watch({ target: "alpha_ws", timeout_ms: 250 })[
+    const iterator = q.ws.server!.watch({ target: "alpha_ws", after: 0, timeout_ms: 250 })[
       Symbol.asyncIterator
     ]();
     const seen = await iterator.next();

@@ -204,7 +204,7 @@ export interface UnixActions<In = string, Out = string> {
   disconnect: (handle: UnixConnectionHandle) => void;
   send: (handle: UnixConnectionHandle, data: In | unknown) => Promise<Out | unknown>;
   read: (params?: { target?: string; after?: number }) => Promise<CaptureRead<CapturedUnixData>>;
-  watch: (params: { target: string; timeout_ms?: number; after?: number }) => AsyncIterable<CaptureEntry<CapturedUnixData>>;
+  watch: (params?: { target?: string; timeout_ms?: number; after?: number }) => AsyncIterable<CaptureEntry<CapturedUnixData>>;
   reset: (params: { target: string }) => Promise<void>;
   close: () => void;
 }
@@ -252,8 +252,8 @@ export interface ProbesInstance {
       target?: string;
       after?: number;
     }) => Promise<CaptureRead<CapturedTcpData>>;
-    watch: (params: {
-      target: string;
+    watch: (params?: {
+      target?: string;
       timeout_ms?: number;
       after?: number;
     }) => AsyncIterable<CaptureEntry<CapturedTcpData>>;
@@ -267,7 +267,7 @@ export interface ProbesInstance {
         name?: string;
         after?: number;
       }) => Promise<CaptureRead<CapturedWsMessage>>;
-      watch: (handle: WsConnectionHandle, timeout_ms?: number) => AsyncIterable<CapturedWsMessage>;
+      watch: (handle: WsConnectionHandle, timeout_ms?: number, after?: number) => AsyncIterable<CapturedWsMessage>;
       reset: (params: { name: string }) => Promise<void>;
     };
     server?: {
@@ -289,7 +289,7 @@ export interface ProbesInstance {
     disconnect: (handle: UnixConnectionHandle) => void;
     send: (handle: UnixConnectionHandle, data: string | unknown) => Promise<string | unknown>;
     read: (params?: { target?: string; after?: number }) => Promise<CaptureRead<CapturedUnixData>>;
-    watch: (params: { target: string; timeout_ms?: number; after?: number }) => AsyncIterable<CaptureEntry<CapturedUnixData>>;
+    watch: (params?: { target?: string; timeout_ms?: number; after?: number }) => AsyncIterable<CaptureEntry<CapturedUnixData>>;
     reset: (params: { target: string }) => Promise<void>;
   };
   proof: {

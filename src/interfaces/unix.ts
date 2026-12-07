@@ -35,7 +35,7 @@ export interface UnixActions<In = string, Out = string> {
 	disconnect: (handle: UnixConnectionHandle) => void;
 	send: (handle: UnixConnectionHandle, data: In | unknown) => Promise<Out | unknown>;
 	read: (params?: { target?: string; after?: number }) => Promise<CaptureRead<CapturedUnixData>>;
-	watch: (params: { target: string; timeout_ms?: number; after?: number }) => AsyncIterable<CaptureEntry<CapturedUnixData>>;
+	watch: (params?: { target?: string; timeout_ms?: number; after?: number }) => AsyncIterable<CaptureEntry<CapturedUnixData>>;
 	reset: (params: { target: string }) => Promise<void>;
 	close: () => void;
 }
@@ -254,13 +254,13 @@ export function createUnixInterface(config: {
 		return log.read(params?.after);
 	}
 
-	function watch({
-		target,
-		timeout_ms,
-		after,
-	}: { target: string; timeout_ms?: number; after?: number }): AsyncIterable<CaptureEntry<CapturedUnixData>> {
-		const log = requireTarget(logs, target, "unix.server");
-		return log.watch(after, timeout_ms);
+	function watch(params?: {
+		target?: string;
+		timeout_ms?: number;
+		after?: number;
+	}): AsyncIterable<CaptureEntry<CapturedUnixData>> {
+		const log = requireTarget(logs, params?.target, "unix.server");
+		return log.watch(params?.after, params?.timeout_ms);
 	}
 
 	async function reset({ target }: { target: string }): Promise<void> {

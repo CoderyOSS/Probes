@@ -1,9 +1,20 @@
+/**
+ * @description One captured arrival. `seq` counts from 1 per log (reset
+ * restarts it), `at` is the arrival time in epoch milliseconds, `entry` is
+ * what the interface captured.
+ */
 export interface CaptureEntry<T = unknown> {
   seq: number;
   at: number;
   entry: T;
 }
 
+/**
+ * @description The result of a non-consuming read: `entries` holds every
+ * entry with `seq > after`, `next` is the cursor to pass to the following
+ * read, `truncated` reports that the log passed its bound and `from` the seq
+ * the returned window starts at.
+ */
 export interface CaptureRead<T> {
   entries: CaptureEntry<T>[];
   next: number;
@@ -79,16 +90,19 @@ export class CaptureLog<T> {
   }
 
   /**
-   * @description An async iterable that replays every entry after `after`,
-   * then yields new ones as they arrive, without consuming. Entries arriving
-   * between iterations are queued per watcher. Rejects when a wait sees no
-   * arrival within timeout_ms (default 30 000).
+   * @description An async iterable that yields every entry after `after`,
+   * then new ones as they arrive, without consuming. When `after` is omitted
+   * the cursor is the log's end at call time: only entries that arrive after
+   * the call are yielded — pass `after: 0` to replay from the start. Entries
+   * arriving between iterations are queued per watcher. Rejects when a wait
+   * sees no arrival within timeout_ms (default 30 000).
    */
-  watch(after = 0, timeout_ms = 30_000): AsyncIterable<CaptureEntry<T>> {
+  watch(after?: number, timeout_ms = 30_000): AsyncIterable<CaptureEntry<T>> {
     const log = this;
+    const cursor = after ?? this.lastSeq;
     const watcher: Watcher<T> = {
-      cursor: after,
-      queue: this.entries.filter((e) => e.seq > after),
+      cursor,
+      queue: this.entries.filter((e) => e.seq > cursor),
       notify: null,
       finished: false,
     };

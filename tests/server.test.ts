@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { probes } from "../src/lib";
-import { createMcpServer, TOOL_ARGS } from "../src/server";
+import { createMcpServer, startMcpServer, TOOL_ARGS } from "../src/server";
 import type { ProbesConfig, ProbesInstance } from "../src/interfaces/types";
 
 const HTTP_PORT = 29101;
@@ -188,5 +188,52 @@ describe("mcp server tool surface", () => {
     });
     expect(after.isError).toBe(true);
     expect(resultText(after)).toContain("unknown connection prog_ws");
+  });
+});
+
+function portFree(port: number): boolean {
+  try {
+    const probe = Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } });
+    probe.stop(true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitPortState(port: number, free: boolean, timeout_ms: number): Promise<void> {
+  const deadline = Date.now() + timeout_ms;
+  while (portFree(port) !== free) {
+    if (Date.now() > deadline) {
+      throw new Error(`port ${port} not ${free ? "freed" : "taken"} within ${timeout_ms}ms`);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+describe("mcp server lifecycle", () => {
+  it("closing the client connection closes the instance and stops its programs", async () => {
+    const port = 48311;
+    const config: ProbesConfig = {
+      proof: { output: join(tmpDir, "proof-close.md") },
+    };
+    const [closeClientTransport, closeServerTransport] = InMemoryTransport.createLinkedPair();
+    await startMcpServer(config, closeServerTransport);
+    const closeClient = new Client({ name: "close-test-client", version: "0.0.0" });
+    await closeClient.connect(closeClientTransport);
+
+    const launched = await closeClient.callTool({
+      name: "launch",
+      arguments: {
+        cmd: ["bun", join("tests", "fixtures", "echo_prog.ts"), String(port)],
+        ready: JSON.stringify({ port }),
+      },
+    });
+    expect(launched.isError).toBeFalsy();
+    await waitPortState(port, false, 5000);
+
+    await closeClient.close();
+
+    await waitPortState(port, true, 5000);
   });
 });

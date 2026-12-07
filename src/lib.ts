@@ -120,7 +120,7 @@ export class ProbesInstanceImpl implements ProbesInstance {
         disconnect: (h) => this.wsClientImpl!.disconnect(h),
         send: (h, d, b?) => this.wsClientImpl!.send(h, d, b),
         read: (p) => this.wsClientImpl!.read(p),
-        watch: (h, t?) => this.wsClientImpl!.watch(h, t),
+        watch: (h, t?, a?) => this.wsClientImpl!.watch(h, t, a),
         reset: (p) => this.wsClientImpl!.reset(p),
       } : undefined,
       server: this.wsServerImpl ? {
@@ -251,8 +251,8 @@ async function autoInit(): Promise<void> {
   _instance = instance;
 
   const programs = config.launcher ?? [];
-  for (const [index, program] of programs.entries()) {
-    await instance.launch({ ...program, name: program.name ?? `program-${index}` });
+  for (const program of programs) {
+    await instance.launch({ ...program });
   }
 
   const saveAndCleanup = () => {

@@ -49,6 +49,35 @@ test("watch replays after and then follows arrivals", async () => {
   expect(seen).toEqual(["a", "b", "c"]);
 });
 
+test("watch with no after waits for the next entry, not a replay", async () => {
+  const log = new CaptureLog<string>();
+  log.append("a");
+  log.append("b");
+  log.append("c");
+  const iterator = log.watch(undefined, 250)[Symbol.asyncIterator]();
+  const pending = iterator.next();
+  log.append("d");
+  const first = await pending;
+  if (first.done) throw new Error("expected an entry");
+  expect(first.value.seq).toBe(4);
+  expect(first.value.entry).toBe("d");
+  await iterator.return?.();
+  const page = log.read();
+  expect(page.entries.map((e) => e.entry)).toEqual(["a", "b", "c", "d"]);
+  expect(page.next).toBe(4);
+});
+
+test("explicit after 0 still replays from the start", async () => {
+  const log = new CaptureLog<string>();
+  log.append("a");
+  log.append("b");
+  const iterator = log.watch(0, 250)[Symbol.asyncIterator]();
+  const first = await iterator.next();
+  expect(first.done).toBe(false);
+  expect(first.value.seq).toBe(1);
+  await iterator.return?.();
+});
+
 test("watch keeps messages that arrive between iterations", async () => {
   const log = new CaptureLog<string>();
   const seen: string[] = [];
