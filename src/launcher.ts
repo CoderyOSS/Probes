@@ -8,6 +8,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_GRACE_MS = 5_000;
 const READY_POLL_MS = 20;
 const READY_BUDGET_MS = 2_000;
+const KILL_SETTLE_MS = 250;
 
 /**
  * @description What the onStart hook receives: the child pid, its registry
@@ -68,6 +69,7 @@ interface LiveProgram {
   grace_ms: number;
   proc: SubprocessLike;
   outputBuf: string;
+  deathPromise: Promise<ExitStatus>;
   exitedPromise: Promise<ExitStatus>;
   status: ExitStatus | null;
   stopPromise: Promise<ExitStatus> | null;
@@ -75,6 +77,19 @@ interface LiveProgram {
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function timer(ms: number): { promise: Promise<"timer">; clear: () => void } {
+  let id: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<"timer">((resolve) => {
+    id = setTimeout(() => resolve("timer"), ms);
+  });
+  return {
+    promise,
+    clear: () => {
+      if (id !== undefined) clearTimeout(id);
+    },
+  };
 }
 
 function tryConnect(port: number, budget_ms: number): Promise<boolean> {
@@ -142,7 +157,10 @@ async function drain(
  * SIGTERM-then-SIGKILL ladder, and records one proof record on start and one
  * on exit through the same record buffer as the interfaces. Programs are
  * tracked under their name (or a generated one) and removed when they exit;
- * `close` on the owning instance stops the live ones via stopAll.
+ * `close` on the owning instance stops the live ones via stopAll. Stop, the
+ * readiness deadline and close resolve from process death; only the public
+ * `exited` promise additionally waits for the output pipes to close, so a
+ * descendant that inherits them delays `exited` but nothing else.
  */
 export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Launcher {
   const live = new Map<string, LiveProgram>();
@@ -155,16 +173,24 @@ export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Laun
         try {
           entry.proc.kill("SIGTERM");
         } catch {}
-        const outcome = await Promise.race([
-          entry.exitedPromise.then(() => "exited" as const),
-          sleepMs(entry.grace_ms).then(() => "grace" as const),
+        const grace = timer(entry.grace_ms);
+        const termOutcome = await Promise.race([
+          entry.deathPromise.then(() => "death" as const),
+          grace.promise,
         ]);
-        if (outcome === "grace") {
-          try {
-            entry.proc.kill("SIGKILL");
-          } catch {}
-        }
-        return await entry.exitedPromise;
+        grace.clear();
+        if (termOutcome === "death") return await entry.deathPromise;
+        try {
+          entry.proc.kill("SIGKILL");
+        } catch {}
+        const settle = timer(KILL_SETTLE_MS);
+        const killOutcome = await Promise.race([
+          entry.deathPromise.then(() => "death" as const),
+          settle.promise,
+        ]);
+        settle.clear();
+        if (killOutcome === "death") return await entry.deathPromise;
+        return { code: entry.proc.exitCode, signal: entry.proc.signalCode ?? null };
       })();
     }
     return entry.stopPromise;
@@ -209,7 +235,7 @@ export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Laun
     const timeout_ms = options.timeout_ms ?? DEFAULT_TIMEOUT_MS;
     const deadline = Date.now() + timeout_ms;
     let exitSeen = false;
-    void entry.exitedPromise.then(() => {
+    void entry.deathPromise.then(() => {
       exitSeen = true;
     });
     for (;;) {
@@ -251,6 +277,7 @@ export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Laun
       grace_ms: options.grace_ms ?? DEFAULT_GRACE_MS,
       proc,
       outputBuf: "",
+      deathPromise: Promise.resolve({ code: null, signal: null }),
       exitedPromise: Promise.resolve({ code: null, signal: null }),
       status: null,
       stopPromise: null,
@@ -268,9 +295,8 @@ export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Laun
       drain(proc.stderr, append),
     ]);
 
-    const exitedPromise: Promise<ExitStatus> = (async () => {
+    const deathPromise: Promise<ExitStatus> = (async () => {
       await proc.exited;
-      await drained;
       const status: ExitStatus = { code: proc.exitCode, signal: proc.signalCode ?? null };
       entry.status = status;
       if (live.get(name) === entry) live.delete(name);
@@ -283,6 +309,13 @@ export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Laun
       });
       return status;
     })();
+
+    const exitedPromise: Promise<ExitStatus> = (async () => {
+      const status = await deathPromise;
+      await drained;
+      return status;
+    })();
+    entry.deathPromise = deathPromise;
     entry.exitedPromise = exitedPromise;
 
     const program: LaunchedProgram = {

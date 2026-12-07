@@ -178,6 +178,24 @@ describe("launcher", () => {
 		}
 	});
 
+	test("stop resolves while a descendant holds the pipes", async () => {
+		const p = await makeProbes();
+		try {
+			const prog = await p.launch({
+				cmd: ["bun", join(FIXTURES, "spawn_and_exit.ts")],
+				ready: { log: "holds the pipes" },
+				timeout_ms: 250,
+				name: "pipe-holder",
+			});
+			const status = await prog.stop();
+			expect(status).toEqual({ code: 0, signal: null });
+			expect(prog.output()).toContain("descendant");
+			expect(prog.output()).toContain("holds the pipes");
+		} finally {
+			await p.close();
+		}
+	}, 5000);
+
 	test("output is capped at the bound", async () => {
 		const p = await makeProbes();
 		try {
