@@ -1,5 +1,7 @@
 import { spawn } from "bun";
 import { createConnection } from "node:net";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { RecordBuffer } from "./interfaces/record";
 import type { LaunchOptions, LaunchedProgram, ReadySpec } from "./interfaces/types";
 
@@ -39,6 +41,79 @@ export interface ExitInfo {
 export interface LaunchHooks {
   onStart?: (info: StartInfo) => void;
   onExit?: (info: ExitInfo) => void;
+}
+
+export const PID_FILE_NAME = ".probes-pids.json";
+
+export interface PidEntry {
+  pid: number;
+  name?: string;
+}
+
+function guarded(fn: () => void): void {
+  try {
+    fn();
+  } catch {}
+}
+
+function isPidEntry(value: unknown): value is PidEntry {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { pid?: unknown }).pid === "number"
+  );
+}
+
+export function pidRecorder(configDir: string): LaunchHooks {
+  const path = join(configDir, PID_FILE_NAME);
+  const read = (): PidEntry[] => {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (Array.isArray(parsed)) return parsed.filter(isPidEntry);
+    } catch {}
+    return [];
+  };
+  const write = (entries: PidEntry[]): void => {
+    try {
+      writeFileSync(path, JSON.stringify(entries));
+    } catch {}
+  };
+  return {
+    onStart: ({ pid, name }) => {
+      const entries = read();
+      entries.push({ pid, name });
+      write(entries);
+    },
+    onExit: ({ pid }) => {
+      write(read().filter((entry) => entry.pid !== pid));
+    },
+  };
+}
+
+const RECOVER_TERM_WAIT_MS = 1000;
+
+export async function recoverPids(configDir: string): Promise<void> {
+  const path = join(configDir, PID_FILE_NAME);
+  if (!existsSync(path)) return;
+  let entries: PidEntry[] = [];
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (Array.isArray(parsed)) entries = parsed.filter(isPidEntry);
+  } catch {}
+  for (const { pid } of entries) {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {}
+  }
+  await sleepMs(RECOVER_TERM_WAIT_MS);
+  for (const { pid } of entries) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
+  try {
+    writeFileSync(path, "[]");
+  } catch {}
 }
 
 /**
@@ -300,13 +375,17 @@ export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Laun
       const status: ExitStatus = { code: proc.exitCode, signal: proc.signalCode ?? null };
       entry.status = status;
       if (live.get(name) === entry) live.delete(name);
-      hooks?.onExit?.({ pid: proc.pid, name, code: status.code, signal: status.signal });
-      record?.push({
-        kind: "recv",
-        time: new Date().toISOString(),
-        source: "launch:exit",
-        data: { name, code: status.code, signal: status.signal },
-      });
+      guarded(() =>
+        hooks?.onExit?.({ pid: proc.pid, name, code: status.code, signal: status.signal })
+      );
+      guarded(() =>
+        record?.push({
+          kind: "recv",
+          time: new Date().toISOString(),
+          source: "launch:exit",
+          data: { name, code: status.code, signal: status.signal },
+        })
+      );
       return status;
     })();
 
@@ -326,13 +405,15 @@ export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Laun
     };
     live.set(name, entry);
 
-    hooks?.onStart?.({ pid: proc.pid, name, cmd: options.cmd });
-    record?.push({
-      kind: "recv",
-      time: new Date().toISOString(),
-      source: "launch:start",
-      data: { name, cmd: options.cmd },
-    });
+    guarded(() => hooks?.onStart?.({ pid: proc.pid, name, cmd: options.cmd }));
+    guarded(() =>
+      record?.push({
+        kind: "recv",
+        time: new Date().toISOString(),
+        source: "launch:start",
+        data: { name, cmd: options.cmd },
+      })
+    );
 
     return await waitForReady(entry, options, program);
   }

@@ -4,13 +4,53 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import type { ProbesConfig } from "./interfaces/types";
 
-const LauncherSchema = z.object({
-  command: z.string().min(1),
-  ready_socket: z.string().optional(),
-  poll_interval_ms: z.number().int().positive().default(50),
-  poll_timeout_ms: z.number().int().positive().default(10000),
-  ready_after_ms: z.number().int().positive().optional(),
+const ReadySpecSchema = z.union([
+  z.object({ port: z.number().int().min(1).max(65535) }),
+  z.object({
+    endpoint: z.object({
+      port: z.number().int().min(1).max(65535),
+      method: z.string().optional(),
+      path: z.string(),
+      status: z.number().int().optional(),
+    }),
+  }),
+  z.object({ log: z.string() }),
+]);
+
+const LauncherProgramSchema = z.object({
+  name: z.string().optional(),
+  cmd: z.array(z.string()),
+  cwd: z.string().optional(),
+  env: z.record(z.string()).optional(),
+  ready: ReadySpecSchema.optional(),
+  timeout_ms: z.number().int().positive().optional(),
+  grace_ms: z.number().int().positive().optional(),
 });
+
+const LauncherSchema = z.array(LauncherProgramSchema);
+
+const REMOVED_LAUNCHER_FIELDS: [string, string][] = [
+  ["command", "launcher.command was removed — use launcher: [{ cmd: [...] }]"],
+  ["ready_socket", "launcher.ready_socket was removed — set ready on a launcher program"],
+  ["ready_after_ms", "launcher.ready_after_ms was removed — set ready on a launcher program"],
+  ["poll_interval_ms", "launcher.poll_interval_ms was removed — readiness polling is automatic"],
+  ["poll_timeout_ms", "launcher.poll_timeout_ms was removed — use timeout_ms on a launcher program"],
+];
+
+function removedLauncherMessages(input: unknown): string[] {
+  if (typeof input !== "object" || input === null) return [];
+  const launcher = (input as { launcher?: unknown }).launcher;
+  const entries = Array.isArray(launcher) ? launcher : [launcher];
+  const found = new Set<string>();
+  for (const entry of entries) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const keys = Object.keys(entry);
+    for (const [field, message] of REMOVED_LAUNCHER_FIELDS) {
+      if (keys.includes(field)) found.add(message);
+    }
+  }
+  return [...found];
+}
 
 const ProofSchema = z.object({
   output: z.string().default("proof-records.md"),
@@ -135,6 +175,7 @@ const InterfacesSchema = z.object({
   ws: WsSchema.optional(),
   unix: UnixSchema.optional(),
   record: RecordSchema.optional(),
+  capture_limit: z.number().int().positive().optional(),
 });
 
 const ProbesConfigSchema = z.object({
@@ -165,6 +206,10 @@ export function loadConfig(filePath: string): ProbesConfig {
  * Use this when you have an in-memory config object rather than a file.
  */
 export function validateConfig(input: unknown): ProbesConfig {
+  const removed = removedLauncherMessages(input);
+  if (removed.length > 0) {
+    throw new Error(removed.join("; "));
+  }
   return ProbesConfigSchema.parse(input) as ProbesConfig;
 }
 

@@ -1,12 +1,6 @@
 import type { CaptureEntry, CaptureRead } from "../capture";
 
-export interface LauncherConfig {
-  command: string;
-  ready_socket?: string;
-  poll_interval_ms?: number;
-  poll_timeout_ms?: number;
-  ready_after_ms?: number;
-}
+export type LauncherConfig = LaunchOptions[];
 
 export interface ProofConfig {
   output: string;
@@ -21,6 +15,7 @@ export interface InterfacesConfig {
   ws?: WsConfig;
   unix?: UnixConfig;
   record?: RecordConfig;
+  capture_limit?: number;
 }
 
 export interface HttpClientConfig {

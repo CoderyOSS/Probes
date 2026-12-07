@@ -7,18 +7,20 @@ import { createWsServerInterface, type WsServerActions } from "./interfaces/ws_s
 import { createWsClientInterface, type WsClientActions } from "./interfaces/ws_client";
 import { createUnixInterface, type UnixActions } from "./interfaces/unix";
 import { createRecordInterface, type RecordActions, type RecordBuffer } from "./interfaces/record";
-import { createLauncher, type Launcher } from "./launcher";
-import { spawn } from "bun";
+import { createLauncher, pidRecorder, recoverPids, type Launcher } from "./launcher";
 import type { ProbesConfig, ProbesInstance, LaunchOptions, LaunchedProgram } from "./interfaces/types";
-import { statSync } from "node:fs";
 import { dirname } from "node:path";
 
 let _instance: ProbesInstanceImpl | null = null;
 let _initPromise: Promise<void> | null = null;
-let _launcherProc: { kill: () => void } | null = null;
+
+export interface ProbesInstanceOptions {
+  configDir?: string;
+}
 
 export class ProbesInstanceImpl implements ProbesInstance {
   private config: ProbesConfig;
+  private configDir?: string;
   private sqlImpl?: SqlActions & { close: () => void };
   private httpImpl?: (HttpActions & { close: () => void }) & { use: <In, Out>(adapter: Partial<ProbesInstance["http"]>) => ProbesInstance["http"] };
   private fsImpl?: FsActions & { close: () => void };
@@ -30,14 +32,19 @@ export class ProbesInstanceImpl implements ProbesInstance {
   private launcherImpl?: Launcher;
   private closed = false;
 
-  constructor(config: ProbesConfig) {
+  constructor(config: ProbesConfig, options: ProbesInstanceOptions = {}) {
     this.config = config;
+    this.configDir = options.configDir;
   }
 
   async init() {
     this.proofImpl = createRecordInterface(this.config.proof);
     const recordBuf = this.proofImpl.buffer;
-    this.launcherImpl = createLauncher(recordBuf);
+    const captureLimit = this.config.interfaces?.capture_limit;
+    this.launcherImpl = createLauncher(
+      recordBuf,
+      this.configDir ? pidRecorder(this.configDir) : undefined
+    );
 
     const ifaces = this.config.interfaces;
     if (ifaces) {
@@ -45,22 +52,22 @@ export class ProbesInstanceImpl implements ProbesInstance {
         this.sqlImpl = createSqlInterface(ifaces.sql, recordBuf);
       }
       if (ifaces.http) {
-        this.httpImpl = createHttpInterface(ifaces.http, recordBuf) as any;
+        this.httpImpl = createHttpInterface(ifaces.http, recordBuf, captureLimit) as any;
       }
       if (ifaces.fs) {
         this.fsImpl = createFsInterface(ifaces.fs, recordBuf);
       }
       if (ifaces.tcp) {
-        this.tcpImpl = createTcpInterface(ifaces.tcp, recordBuf);
+        this.tcpImpl = createTcpInterface(ifaces.tcp, recordBuf, captureLimit);
       }
       if (ifaces.ws?.server) {
-        this.wsServerImpl = createWsServerInterface(ifaces.ws.server, recordBuf);
+        this.wsServerImpl = createWsServerInterface(ifaces.ws.server, recordBuf, captureLimit);
       }
       if (ifaces.ws?.client) {
-        this.wsClientImpl = await createWsClientInterface(ifaces.ws.client, recordBuf);
+        this.wsClientImpl = await createWsClientInterface(ifaces.ws.client, recordBuf, captureLimit);
       }
       if (ifaces.unix) {
-        this.unixImpl = createUnixInterface(ifaces.unix, recordBuf) as any;
+        this.unixImpl = createUnixInterface(ifaces.unix, recordBuf, captureLimit) as any;
       }
     }
   }
@@ -164,6 +171,7 @@ export class ProbesInstanceImpl implements ProbesInstance {
 
     const validated = validateConfig(merged);
     const recordBuf = this.proofImpl?.buffer;
+    const captureLimit = validated.interfaces?.capture_limit;
 
     const ifaces = validated.interfaces;
     if (partial.interfaces?.sql) {
@@ -172,7 +180,7 @@ export class ProbesInstanceImpl implements ProbesInstance {
     }
     if (partial.interfaces?.http) {
       this.httpImpl?.close();
-      this.httpImpl = createHttpInterface(ifaces!.http!, recordBuf) as any;
+      this.httpImpl = createHttpInterface(ifaces!.http!, recordBuf, captureLimit) as any;
     }
     if (partial.interfaces?.fs) {
       this.fsImpl?.close();
@@ -180,19 +188,19 @@ export class ProbesInstanceImpl implements ProbesInstance {
     }
     if (partial.interfaces?.tcp) {
       this.tcpImpl?.close();
-      this.tcpImpl = createTcpInterface(ifaces!.tcp!, recordBuf);
+      this.tcpImpl = createTcpInterface(ifaces!.tcp!, recordBuf, captureLimit);
     }
     if (partial.interfaces?.ws?.server) {
       this.wsServerImpl?.close();
-      this.wsServerImpl = createWsServerInterface(ifaces!.ws!.server!, recordBuf);
+      this.wsServerImpl = createWsServerInterface(ifaces!.ws!.server!, recordBuf, captureLimit);
     }
     if (partial.interfaces?.ws?.client) {
       this.wsClientImpl?.close();
-      this.wsClientImpl = await createWsClientInterface(ifaces!.ws!.client!, recordBuf);
+      this.wsClientImpl = await createWsClientInterface(ifaces!.ws!.client!, recordBuf, captureLimit);
     }
     if (partial.interfaces?.unix) {
       this.unixImpl?.close();
-      this.unixImpl = createUnixInterface(ifaces!.unix!, recordBuf) as any;
+      this.unixImpl = createUnixInterface(ifaces!.unix!, recordBuf, captureLimit) as any;
     }
 
     this.config = validated;
@@ -222,18 +230,6 @@ export class ProbesInstanceImpl implements ProbesInstance {
   }
 }
 
-async function pollSocket(path: string, intervalMs: number, timeoutMs: number): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const st = statSync(path);
-      if (st.isSocket()) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, intervalMs));
-  }
-  throw new Error(`Ready socket ${path} not available after ${timeoutMs}ms`);
-}
-
 async function autoInit(): Promise<void> {
   const configPath = findConfigFile(process.cwd());
   if (!configPath) return;
@@ -248,33 +244,23 @@ async function autoInit(): Promise<void> {
 
   const configDir = dirname(configPath);
 
-  const instance = new ProbesInstanceImpl(config);
+  await recoverPids(configDir);
+
+  const instance = new ProbesInstanceImpl(config, { configDir });
   await instance.init();
   _instance = instance;
 
-  if (config.launcher) {
-    const shellCmd = config.launcher.command;
-    _launcherProc = spawn({ cmd: ["sh", "-c", shellCmd], cwd: configDir, stdout: "ignore", stderr: "ignore" });
-  }
-
-  if (config.launcher?.ready_socket) {
-    await pollSocket(
-      config.launcher.ready_socket,
-      config.launcher.poll_interval_ms ?? 50,
-      config.launcher.poll_timeout_ms ?? 10000,
-    );
-  } else if (config.launcher?.ready_after_ms) {
-    const readyAfterMs = config.launcher.ready_after_ms;
-    await new Promise((r) => setTimeout(r, readyAfterMs));
+  const programs = config.launcher ?? [];
+  for (const [index, program] of programs.entries()) {
+    await instance.launch({ ...program, name: program.name ?? `program-${index}` });
   }
 
   const saveAndCleanup = () => {
-    if (_instance) {
+    if (!_instance) return;
+    try {
       _instance.proof.save();
-    }
-    if (_launcherProc) {
-      try { _launcherProc.kill(); } catch {}
-    }
+    } catch {}
+    void _instance.close().catch(() => {});
   };
   process.on("exit", saveAndCleanup);
   process.on("beforeExit", saveAndCleanup);

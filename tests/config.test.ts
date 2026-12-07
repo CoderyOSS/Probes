@@ -75,3 +75,48 @@ describe("validateConfig", () => {
     ).toThrow();
   });
 });
+
+describe("launcher config", () => {
+  it("launcher as a list validates", () => {
+    const config = validateConfig({
+      launcher: [
+        {
+          name: "api",
+          cmd: ["bun", "run", "dev.ts"],
+          env: { PORT: "3000" },
+          ready: { port: 3000 },
+          timeout_ms: 5000,
+          grace_ms: 1000,
+        },
+        { cmd: ["sleep", "1"] },
+      ],
+    });
+    expect(config.launcher).toHaveLength(2);
+    expect(config.launcher?.[0]?.name).toBe("api");
+    expect(config.launcher?.[0]?.cmd).toEqual(["bun", "run", "dev.ts"]);
+    expect(config.launcher?.[0]?.ready).toEqual({ port: 3000 });
+    expect(config.launcher?.[1]?.name).toBeUndefined();
+  });
+
+  it("old fields are named by the validator", () => {
+    expect(() => validateConfig({ launcher: { command: "bun run dev.ts" } })).toThrow(
+      "launcher.command was removed — use launcher: [{ cmd: [...] }]"
+    );
+    expect(() =>
+      validateConfig({
+        launcher: [{ cmd: ["bun", "run", "dev.ts"], ready_socket: "/tmp/app.sock" }],
+      })
+    ).toThrow("launcher.ready_socket was removed");
+    expect(() =>
+      validateConfig({ launcher: [{ cmd: ["bun", "run", "dev.ts"], ready_after_ms: 2000 }] })
+    ).toThrow("launcher.ready_after_ms was removed");
+  });
+
+  it("capture_limit must be positive", () => {
+    expect(() => validateConfig({ interfaces: { capture_limit: 0 } })).toThrow();
+    expect(() => validateConfig({ interfaces: { capture_limit: -3 } })).toThrow();
+    expect(() => validateConfig({ interfaces: { capture_limit: 2.5 } })).toThrow();
+    const ok = validateConfig({ interfaces: { capture_limit: 5 } });
+    expect(ok.interfaces?.capture_limit).toBe(5);
+  });
+});
