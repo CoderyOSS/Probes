@@ -24,7 +24,7 @@ Every mock interaction is recorded as a timestamped proof event and written to m
 | **Proof origin** | Proof records originate only from probes code (sender-side and receiver-side). Application code never generates proof records. |
 | **Declarative configuration** | All interfaces declared in `probes.yml`. Framework provisions mocks and connects them. |
 | **Launcher integration** | Framework spawns the application under test and blocks until readiness (socket poll or timed wait). |
-| **Real-time observation** | Streaming interfaces (HTTP, TCP, WebSocket, Unix) append every arrival to an ordered, bounded capture log. Entries are kept in order until reset — the oldest drop once the bound is passed. `read` and `watch` never consume: nothing is lost when nothing is watching. |
+| **Real-time observation** | The log-backed interfaces (HTTP, TCP, WebSocket server) append every arrival to an ordered, bounded capture log; the WebSocket client and the Unix server follow this once migrated. Entries are kept in order until reset — the oldest drop once the bound is passed. `read` and `watch` never consume: nothing is lost when nothing is watching. |
 | **AI readability** | Every exported function, method, class, and interface carries a JSDoc `@description` explaining *why* and *when* to use it. Source code is documentation for AI agents. |
 
 ---
