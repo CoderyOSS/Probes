@@ -85,40 +85,40 @@ export class ProbesInstanceImpl implements ProbesInstance {
   get http(): ProbesInstance["http"] {
     if (!this.httpImpl) throw new Error("HTTP interface not configured");
     return {
-      send: (p) => this.httpImpl!.send(p),
-      fixture: (p) => this.httpImpl!.fixture(p),
-      read: (p) => this.httpImpl!.read(p),
-      watch: (p) => this.httpImpl!.watch(p),
-      reset: () => this.httpImpl!.reset(),
-      use: (adapter) => this.httpImpl!.use(adapter),
+      send: (...args: Parameters<HttpActions["send"]>) => this.httpImpl!.send(...args),
+      fixture: (...args: Parameters<HttpActions["fixture"]>) => this.httpImpl!.fixture(...args),
+      read: (...args: Parameters<HttpActions["read"]>) => this.httpImpl!.read(...args),
+      watch: (...args: Parameters<HttpActions["watch"]>) => this.httpImpl!.watch(...args),
+      reset: (...args: Parameters<HttpActions["reset"]>) => this.httpImpl!.reset(...args),
+      use: (...args: Parameters<ProbesInstance["http"]["use"]>) => this.httpImpl!.use(...args),
     };
   }
 
   get sql(): ProbesInstance["sql"] {
     if (!this.sqlImpl) throw new Error("SQL interface not configured");
     return {
-      fixture: (p) => this.sqlImpl!.fixture(p),
-      read: (p) => this.sqlImpl!.read(p),
-      clear: (p) => this.sqlImpl!.clear(p),
+      fixture: (...args: Parameters<SqlActions["fixture"]>) => this.sqlImpl!.fixture(...args),
+      read: (...args: Parameters<SqlActions["read"]>) => this.sqlImpl!.read(...args),
+      clear: (...args: Parameters<SqlActions["clear"]>) => this.sqlImpl!.clear(...args),
     };
   }
 
   get fs(): ProbesInstance["fs"] {
     if (!this.fsImpl) throw new Error("FS interface not configured");
     return {
-      fixture: (p) => this.fsImpl!.fixture(p),
-      read: (p) => this.fsImpl!.read(p),
-      watch: (p) => this.fsImpl!.watch(p),
-      reset: (p) => this.fsImpl!.reset(p),
+      fixture: (...args: Parameters<FsActions["fixture"]>) => this.fsImpl!.fixture(...args),
+      read: (...args: Parameters<FsActions["read"]>) => this.fsImpl!.read(...args),
+      watch: (...args: Parameters<FsActions["watch"]>) => this.fsImpl!.watch(...args),
+      reset: (...args: Parameters<FsActions["reset"]>) => this.fsImpl!.reset(...args),
     };
   }
 
   get tcp(): ProbesInstance["tcp"] {
     if (!this.tcpImpl) throw new Error("TCP interface not configured");
     return {
-      send: (p) => this.tcpImpl!.send(p),
-      read: (p) => this.tcpImpl!.read(p),
-      watch: (p) => this.tcpImpl!.watch(p),
+      send: (...args: Parameters<TcpActions["send"]>) => this.tcpImpl!.send(...args),
+      read: (...args: Parameters<TcpActions["read"]>) => this.tcpImpl!.read(...args),
+      watch: (...args: Parameters<TcpActions["watch"]>) => this.tcpImpl!.watch(...args),
     };
   }
 
@@ -126,18 +126,18 @@ export class ProbesInstanceImpl implements ProbesInstance {
     if (!this.wsServerImpl && !this.wsClientImpl) throw new Error("WS interface not configured");
     return {
       client: this.wsClientImpl ? {
-        connect: (p) => this.wsClientImpl!.connect(p),
-        disconnect: (h) => this.wsClientImpl!.disconnect(h),
-        send: (h, d, b?) => this.wsClientImpl!.send(h, d, b),
-        read: (p) => this.wsClientImpl!.read(p),
-        watch: (h, t?, a?) => this.wsClientImpl!.watch(h, t, a),
-        reset: (p) => this.wsClientImpl!.reset(p),
+        connect: (...args: Parameters<WsClientActions["connect"]>) => this.wsClientImpl!.connect(...args),
+        disconnect: (...args: Parameters<WsClientActions["disconnect"]>) => this.wsClientImpl!.disconnect(...args),
+        send: (...args: Parameters<WsClientActions["send"]>) => this.wsClientImpl!.send(...args),
+        read: (...args: Parameters<WsClientActions["read"]>) => this.wsClientImpl!.read(...args),
+        watch: (...args: Parameters<WsClientActions["watch"]>) => this.wsClientImpl!.watch(...args),
+        reset: (...args: Parameters<WsClientActions["reset"]>) => this.wsClientImpl!.reset(...args),
       } : undefined,
       server: this.wsServerImpl ? {
-        send: (p) => this.wsServerImpl!.send(p),
-        read: (p) => this.wsServerImpl!.read(p),
-        watch: (p) => this.wsServerImpl!.watch(p),
-        reset: (p) => this.wsServerImpl!.reset(p),
+        send: (...args: Parameters<WsServerActions["send"]>) => this.wsServerImpl!.send(...args),
+        read: (...args: Parameters<WsServerActions["read"]>) => this.wsServerImpl!.read(...args),
+        watch: (...args: Parameters<WsServerActions["watch"]>) => this.wsServerImpl!.watch(...args),
+        reset: (...args: Parameters<WsServerActions["reset"]>) => this.wsServerImpl!.reset(...args),
       } : undefined,
     };
   }
@@ -145,21 +145,21 @@ export class ProbesInstanceImpl implements ProbesInstance {
   get unix(): ProbesInstance["unix"] {
     if (!this.unixImpl) throw new Error("Unix interface not configured");
     return {
-      connect: (p) => this.unixImpl!.connect(p),
-      disconnect: (h) => this.unixImpl!.disconnect(h),
-      send: (h, d) => this.unixImpl!.send(h, d),
-      read: (p) => this.unixImpl!.read(p),
-      watch: (p) => this.unixImpl!.watch(p),
-      reset: (p) => this.unixImpl!.reset(p),
+      connect: (...args: Parameters<UnixActions["connect"]>) => this.unixImpl!.connect(...args),
+      disconnect: (...args: Parameters<UnixActions["disconnect"]>) => this.unixImpl!.disconnect(...args),
+      send: (...args: Parameters<UnixActions["send"]>) => this.unixImpl!.send(...args),
+      read: (...args: Parameters<UnixActions["read"]>) => this.unixImpl!.read(...args),
+      watch: (...args: Parameters<UnixActions["watch"]>) => this.unixImpl!.watch(...args),
+      reset: (...args: Parameters<UnixActions["reset"]>) => this.unixImpl!.reset(...args),
     };
   }
 
   get proof(): ProbesInstance["proof"] {
     if (!this.proofImpl) throw new Error("Proof not initialized");
     return {
-      begin: (name) => this.proofImpl!.begin(name),
-      end: () => this.proofImpl!.end(),
-      save: () => this.proofImpl!.save(),
+      begin: (...args: Parameters<RecordActions["begin"]>) => this.proofImpl!.begin(...args),
+      end: (...args: Parameters<RecordActions["end"]>) => this.proofImpl!.end(...args),
+      save: (...args: Parameters<RecordActions["save"]>) => this.proofImpl!.save(...args),
     };
   }
 
