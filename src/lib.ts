@@ -87,7 +87,7 @@ export class ProbesInstanceImpl implements ProbesInstance {
     return {
       send: (p) => this.httpImpl!.send(p),
       fixture: (p) => this.httpImpl!.fixture(p),
-      read: () => this.httpImpl!.read(),
+      read: (p) => this.httpImpl!.read(p),
       watch: (p) => this.httpImpl!.watch(p),
       reset: () => this.httpImpl!.reset(),
       use: (adapter) => this.httpImpl!.use(adapter),

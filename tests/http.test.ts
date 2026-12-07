@@ -1,5 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import { createHttpInterface } from "../src/interfaces/http";
+import { probes } from "../src/lib";
 import type { RecordEvent } from "../src/interfaces/types";
 
 let http: ReturnType<typeof createHttpInterface>;
@@ -249,6 +250,25 @@ describe("http capture log", () => {
       expect(second.entries).toEqual(first.entries);
     } finally {
       http.close();
+    }
+  });
+
+  it("read forwards the after cursor through the instance getter", async () => {
+    const instance = await probes({
+      interfaces: { http: { server: { port: 19893 } } },
+    });
+
+    try {
+      await fetch("http://localhost:19893/one");
+      await fetch("http://localhost:19893/two");
+
+      const full = await instance.http.read();
+      expect(full.entries.map((e) => e.seq)).toEqual([1, 2]);
+
+      const filtered = await instance.http.read({ after: 1 });
+      expect(filtered.entries.map((e) => e.seq)).toEqual([2]);
+    } finally {
+      await instance.close();
     }
   });
 
