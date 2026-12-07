@@ -7,8 +7,9 @@ import { createWsServerInterface, type WsServerActions } from "./interfaces/ws_s
 import { createWsClientInterface, type WsClientActions } from "./interfaces/ws_client";
 import { createUnixInterface, type UnixActions } from "./interfaces/unix";
 import { createRecordInterface, type RecordActions, type RecordBuffer } from "./interfaces/record";
+import { createLauncher, type Launcher } from "./launcher";
 import { spawn } from "bun";
-import type { ProbesConfig, ProbesInstance } from "./interfaces/types";
+import type { ProbesConfig, ProbesInstance, LaunchOptions, LaunchedProgram } from "./interfaces/types";
 import { statSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -16,7 +17,7 @@ let _instance: ProbesInstanceImpl | null = null;
 let _initPromise: Promise<void> | null = null;
 let _launcherProc: { kill: () => void } | null = null;
 
-class ProbesInstanceImpl implements ProbesInstance {
+export class ProbesInstanceImpl implements ProbesInstance {
   private config: ProbesConfig;
   private sqlImpl?: SqlActions & { close: () => void };
   private httpImpl?: (HttpActions & { close: () => void }) & { use: <In, Out>(adapter: Partial<ProbesInstance["http"]>) => ProbesInstance["http"] };
@@ -26,6 +27,7 @@ class ProbesInstanceImpl implements ProbesInstance {
   private wsClientImpl?: WsClientActions;
   private unixImpl?: UnixActions & { use: <In, Out>(adapter: Partial<UnixActions<In, Out>>) => UnixActions<In, Out> };
   private proofImpl?: RecordActions;
+  private launcherImpl?: Launcher;
   private closed = false;
 
   constructor(config: ProbesConfig) {
@@ -35,6 +37,7 @@ class ProbesInstanceImpl implements ProbesInstance {
   async init() {
     this.proofImpl = createRecordInterface(this.config.proof);
     const recordBuf = this.proofImpl.buffer;
+    this.launcherImpl = createLauncher(recordBuf);
 
     const ifaces = this.config.interfaces;
     if (ifaces) {
@@ -143,6 +146,11 @@ class ProbesInstanceImpl implements ProbesInstance {
     };
   }
 
+  async launch(options: LaunchOptions): Promise<LaunchedProgram> {
+    if (!this.launcherImpl) throw new Error("launcher not initialized");
+    return this.launcherImpl.launch(options);
+  }
+
   async configure(partial: Partial<ProbesConfig>): Promise<ProbesConfig> {
     const merged: ProbesConfig = {
       ...this.config,
@@ -194,6 +202,8 @@ class ProbesInstanceImpl implements ProbesInstance {
   async close() {
     if (this.closed) return;
     this.closed = true;
+    await this.launcherImpl?.stopAll();
+    this.launcherImpl = undefined;
     this.sqlImpl?.close();
     this.httpImpl?.close();
     this.fsImpl?.close();

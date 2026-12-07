@@ -9,8 +9,10 @@ import type {
   CapturedTcpData,
   CapturedUnixData,
   CapturedWsMessage,
+  LaunchedProgram,
   ProbesConfig,
   ProbesInstance,
+  ReadySpec,
   WsConnectionHandle,
 } from "./interfaces/types.js";
 
@@ -44,6 +46,8 @@ export const TOOL_ARGS: Record<string, unknown> = {
   ws_client_watch: { name: "refusing", timeout_ms: 10 },
   unix_send: { data: "hi" },
   unix_watch: { target: "nope", timeout_ms: 10 },
+  launch: { cmd: ["sleep", "30"], name: "mcp_launch_sleep" },
+  stop: { name: "mcp_launch_sleep" },
   proof_begin: { test_name: "mcp every-tool" },
   proof_end: {},
   proof_save: {},
@@ -64,7 +68,27 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
   });
 
   const wsClientHandles = new Map<string, WsConnectionHandle>();
+  const launchedPrograms = new Map<string, LaunchedProgram>();
   let currentConfig = config;
+
+  /**
+   * @description Resolve a ws client connection by name: an explicitly opened
+   * handle wins; otherwise a program started by the launch tool whose name
+   * matches a ws client config entry is connected to that entry's URL once
+   * and cached. Everything else is refused as unknown.
+   */
+  async function resolveWsClientHandle(name: string): Promise<WsConnectionHandle> {
+    const existing = wsClientHandles.get(name);
+    if (existing) return existing;
+    if (!instance.ws.client) throw new Error("WS client interface not configured");
+    const declared = currentConfig.interfaces?.ws?.client?.find((c) => c.name === name);
+    if (!declared || !launchedPrograms.has(name)) {
+      throw new Error(`unknown connection ${name}`);
+    }
+    const handle = await instance.ws.client.connect({ name, url: declared.url });
+    wsClientHandles.set(name, handle);
+    return handle;
+  }
 
   server.registerTool(
     "configure",
@@ -523,8 +547,7 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     },
     async ({ name, data, binary }) => {
       if (!instance.ws.client) throw new Error("WS client interface not configured");
-      const handle = wsClientHandles.get(name);
-      if (!handle) throw new Error(`unknown connection ${name}`);
+      const handle = await resolveWsClientHandle(name);
       await instance.ws.client.send(handle, data, binary);
       return {
         content: [
@@ -554,8 +577,7 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
     },
     async ({ name, timeout_ms }) => {
       if (!instance.ws.client) throw new Error("WS client interface not configured");
-      const handle = wsClientHandles.get(name);
-      if (!handle) throw new Error(`unknown connection ${name}`);
+      const handle = await resolveWsClientHandle(name);
       const iter = instance.ws.client.watch(handle, timeout_ms);
       const result = await iter[Symbol.asyncIterator]().next();
       if (result.done) {
@@ -627,6 +649,77 @@ export function createMcpServer(instance: ProbesInstance, config: ProbesConfig):
       return {
         content: [
           { type: "text" as const, text: JSON.stringify(captured, null, 2) },
+        ],
+      };
+    }
+  );
+
+  server.registerTool(
+    "launch",
+    {
+      description:
+        "Launch the program under test as an argv array (no shell). Waits for readiness when given: {\"port\":N} TCP connect, {\"endpoint\":{\"port\":N,\"path\":\"/health\"}} one HTTP request (method default GET, success any 2xx unless \"status\"), or {\"log\":\"text\"} captured output contains it. Past the deadline the program is stopped and this fails with its output and, if it ended, its exit status. The program runs until the stop tool or instance close; ws client config entries sharing its name become connectable by name.",
+      inputSchema: {
+        cmd: z.array(z.string()).describe("Program argv; runs without a shell"),
+        name: z.string().optional().describe("Registry name (generated when omitted)"),
+        cwd: z.string().optional().describe("Working directory"),
+        env: z.record(z.string()).optional().describe("Extra environment variables merged over the server's environment"),
+        ready: z
+          .string()
+          .optional()
+          .describe('JSON readiness spec: {"port":8080} | {"endpoint":{"port":8080,"path":"/health"}} | {"log":"listening on"}'),
+        timeout_ms: z
+          .number()
+          .optional()
+          .describe("Readiness deadline in ms (default 10000)"),
+        grace_ms: z
+          .number()
+          .optional()
+          .describe("SIGTERM grace before SIGKILL on stop (default 5000)"),
+      },
+    },
+    async ({ cmd, name, cwd, env, ready, timeout_ms, grace_ms }) => {
+      const program = await instance.launch({
+        cmd,
+        name,
+        cwd,
+        env,
+        ready: ready ? (JSON.parse(ready) as ReadySpec) : undefined,
+        timeout_ms,
+        grace_ms,
+      });
+      launchedPrograms.set(program.name ?? "", program);
+      return {
+        content: [{ type: "text" as const, text: `Launched ${program.name}` }],
+      };
+    }
+  );
+
+  server.registerTool(
+    "stop",
+    {
+      description:
+        "Stop a program started with the launch tool: one SIGTERM, then SIGKILL after the grace period. Returns the exit status. A ws client connection auto-opened under the program's name is disconnected.",
+      inputSchema: {
+        name: z.string().describe("Program name from the launch tool"),
+      },
+    },
+    async ({ name }) => {
+      const program = launchedPrograms.get(name);
+      if (!program) throw new Error(`unknown program ${name}`);
+      const status = await program.stop();
+      launchedPrograms.delete(name);
+      const handle = wsClientHandles.get(name);
+      if (handle) {
+        wsClientHandles.delete(name);
+        instance.ws.client?.disconnect(handle);
+      }
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: `Stopped ${name} (code ${status.code}, signal ${status.signal})`,
+          },
         ],
       };
     }

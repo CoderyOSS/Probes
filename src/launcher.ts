@@ -1,0 +1,317 @@
+import { spawn } from "bun";
+import { createConnection } from "node:net";
+import type { RecordBuffer } from "./interfaces/record";
+import type { LaunchOptions, LaunchedProgram, ReadySpec } from "./interfaces/types";
+
+const OUTPUT_CAP = 1_048_576;
+const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_GRACE_MS = 5_000;
+const READY_POLL_MS = 20;
+const READY_BUDGET_MS = 2_000;
+
+/**
+ * @description What the onStart hook receives: the child pid, its registry
+ * name and the argv it was started with.
+ */
+export interface StartInfo {
+  pid: number;
+  name: string;
+  cmd: string[];
+}
+
+/**
+ * @description What the onExit hook receives: the child pid, its registry
+ * name and its exit status — a code, a signal, or both null if unknown.
+ */
+export interface ExitInfo {
+  pid: number;
+  name: string;
+  code: number | null;
+  signal: string | null;
+}
+
+/**
+ * @description Injection points around a launched program's lifetime. The
+ * pid-file recorder (startup recovery) wires onStart/onExit here; proof
+ * records flow separately through the record buffer handed to createLauncher.
+ */
+export interface LaunchHooks {
+  onStart?: (info: StartInfo) => void;
+  onExit?: (info: ExitInfo) => void;
+}
+
+/**
+ * @description One instance's program registry: launch starts a program and
+ * resolves once it is ready, stopAll stops every live one (the instance's
+ * close calls it), names lists the programs still running.
+ */
+export interface Launcher {
+  launch: (options: LaunchOptions) => Promise<LaunchedProgram>;
+  stopAll: () => Promise<void>;
+  names: () => string[];
+}
+
+type ExitStatus = { code: number | null; signal: string | null };
+
+interface SubprocessLike {
+  pid: number;
+  exitCode: number | null;
+  signalCode: string | null;
+  stdout: ReadableStream<Uint8Array>;
+  stderr: ReadableStream<Uint8Array>;
+  exited: Promise<number>;
+  kill(signal?: unknown): void;
+}
+
+interface LiveProgram {
+  name: string;
+  grace_ms: number;
+  proc: SubprocessLike;
+  outputBuf: string;
+  exitedPromise: Promise<ExitStatus>;
+  status: ExitStatus | null;
+  stopPromise: Promise<ExitStatus> | null;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function tryConnect(port: number, budget_ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    const finish = (ok: boolean) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+    socket.setTimeout(budget_ms, () => finish(false));
+  });
+}
+
+async function probeEndpoint(
+  spec: { port: number; method?: string; path: string; status?: number },
+  budget_ms: number
+): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${spec.port}${spec.path}`, {
+      method: spec.method ?? "GET",
+      signal: AbortSignal.timeout(budget_ms),
+    });
+    void res.body?.cancel();
+    if (spec.status !== undefined) return res.status === spec.status;
+    return res.status >= 200 && res.status < 300;
+  } catch {
+    return false;
+  }
+}
+
+function describeReady(ready: ReadySpec): string {
+  if ("port" in ready) return `port ${ready.port}`;
+  if ("endpoint" in ready) {
+    const e = ready.endpoint;
+    return `endpoint ${e.method ?? "GET"} 127.0.0.1:${e.port}${e.path}`;
+  }
+  return `log "${ready.log}"`;
+}
+
+async function drain(
+  stream: ReadableStream<Uint8Array>,
+  onChunk: (chunk: string) => void
+): Promise<void> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) onChunk(decoder.decode(value, { stream: true }));
+    }
+    onChunk(decoder.decode());
+  } catch {
+    onChunk(decoder.decode());
+  }
+}
+
+/**
+ * @description Build a launcher that starts programs as argv arrays (no
+ * shell), captures both output streams in arrival order up to a 1 MiB ring,
+ * waits for readiness by port, endpoint or output text, stops with a
+ * SIGTERM-then-SIGKILL ladder, and records one proof record on start and one
+ * on exit through the same record buffer as the interfaces. Programs are
+ * tracked under their name (or a generated one) and removed when they exit;
+ * `close` on the owning instance stops the live ones via stopAll.
+ */
+export function createLauncher(record?: RecordBuffer, hooks?: LaunchHooks): Launcher {
+  const live = new Map<string, LiveProgram>();
+  let generated = 0;
+
+  function stopEntry(entry: LiveProgram): Promise<ExitStatus> {
+    if (!entry.stopPromise) {
+      entry.stopPromise = (async () => {
+        if (entry.status) return entry.status;
+        try {
+          entry.proc.kill("SIGTERM");
+        } catch {}
+        const outcome = await Promise.race([
+          entry.exitedPromise.then(() => "exited" as const),
+          sleepMs(entry.grace_ms).then(() => "grace" as const),
+        ]);
+        if (outcome === "grace") {
+          try {
+            entry.proc.kill("SIGKILL");
+          } catch {}
+        }
+        return await entry.exitedPromise;
+      })();
+    }
+    return entry.stopPromise;
+  }
+
+  async function isReady(entry: LiveProgram, ready: ReadySpec, remaining_ms: number): Promise<boolean> {
+    const budget = Math.max(1, Math.min(READY_BUDGET_MS, remaining_ms));
+    if ("port" in ready) return tryConnect(ready.port, budget);
+    if ("endpoint" in ready) return probeEndpoint(ready.endpoint, budget);
+    return entry.outputBuf.includes(ready.log);
+  }
+
+  function notReadyMessage(
+    entry: LiveProgram,
+    ready: ReadySpec,
+    timeout_ms: number,
+    why: "deadline" | "exited"
+  ): string {
+    const status = entry.status;
+    const statusText = status
+      ? `; exited with code ${status.code}${status.signal ? ` (signal ${status.signal})` : ""}`
+      : "";
+    const whyText =
+      why === "deadline"
+        ? `not ready within ${timeout_ms}ms`
+        : "exited before becoming ready";
+    return [
+      `launch: program "${entry.name}" ${whyText} (ready: ${describeReady(ready)})${statusText}`,
+      "--- output ---",
+      entry.outputBuf,
+      "--- end output ---",
+    ].join("\n");
+  }
+
+  async function waitForReady(
+    entry: LiveProgram,
+    options: LaunchOptions,
+    program: LaunchedProgram
+  ): Promise<LaunchedProgram> {
+    if (!options.ready) return program;
+    const ready = options.ready;
+    const timeout_ms = options.timeout_ms ?? DEFAULT_TIMEOUT_MS;
+    const deadline = Date.now() + timeout_ms;
+    let exitSeen = false;
+    void entry.exitedPromise.then(() => {
+      exitSeen = true;
+    });
+    for (;;) {
+      const remaining = deadline - Date.now();
+      if (await isReady(entry, ready, remaining)) return program;
+      if (exitSeen) break;
+      if (remaining <= 0) {
+        await stopEntry(entry);
+        throw new Error(notReadyMessage(entry, ready, timeout_ms, "deadline"));
+      }
+      await sleepMs(READY_POLL_MS);
+    }
+    if (await isReady(entry, ready, 0)) return program;
+    throw new Error(notReadyMessage(entry, ready, timeout_ms, "exited"));
+  }
+
+  async function launch(options: LaunchOptions): Promise<LaunchedProgram> {
+    const name = options.name ?? `program-${++generated}`;
+    if (live.has(name)) {
+      throw new Error(`launch: a program named "${name}" is already running`);
+    }
+
+    const env: Record<string, string> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value !== undefined) env[key] = value;
+    }
+    Object.assign(env, options.env ?? {});
+
+    const proc: SubprocessLike = spawn({
+      cmd: options.cmd,
+      cwd: options.cwd,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    const entry: LiveProgram = {
+      name,
+      grace_ms: options.grace_ms ?? DEFAULT_GRACE_MS,
+      proc,
+      outputBuf: "",
+      exitedPromise: Promise.resolve({ code: null, signal: null }),
+      status: null,
+      stopPromise: null,
+    };
+
+    const append = (chunk: string) => {
+      entry.outputBuf += chunk;
+      if (entry.outputBuf.length > OUTPUT_CAP) {
+        entry.outputBuf = entry.outputBuf.slice(entry.outputBuf.length - OUTPUT_CAP);
+      }
+    };
+
+    const drained = Promise.all([
+      drain(proc.stdout, append),
+      drain(proc.stderr, append),
+    ]);
+
+    const exitedPromise: Promise<ExitStatus> = (async () => {
+      await proc.exited;
+      await drained;
+      const status: ExitStatus = { code: proc.exitCode, signal: proc.signalCode ?? null };
+      entry.status = status;
+      if (live.get(name) === entry) live.delete(name);
+      hooks?.onExit?.({ pid: proc.pid, name, code: status.code, signal: status.signal });
+      record?.push({
+        kind: "recv",
+        time: new Date().toISOString(),
+        source: "launch:exit",
+        data: { name, code: status.code, signal: status.signal },
+      });
+      return status;
+    })();
+    entry.exitedPromise = exitedPromise;
+
+    const program: LaunchedProgram = {
+      name,
+      output: () => entry.outputBuf,
+      exited: entry.exitedPromise,
+      stop: () => stopEntry(entry),
+    };
+    live.set(name, entry);
+
+    hooks?.onStart?.({ pid: proc.pid, name, cmd: options.cmd });
+    record?.push({
+      kind: "recv",
+      time: new Date().toISOString(),
+      source: "launch:start",
+      data: { name, cmd: options.cmd },
+    });
+
+    return await waitForReady(entry, options, program);
+  }
+
+  async function stopAll(): Promise<void> {
+    const entries = [...live.values()];
+    await Promise.all(entries.map((entry) => stopEntry(entry)));
+  }
+
+  function names(): string[] {
+    return [...live.keys()];
+  }
+
+  return { launch, stopAll, names };
+}

@@ -146,6 +146,45 @@ export interface ProbesConfig {
   interfaces?: InterfacesConfig;
 }
 
+/**
+ * @description How `launch` decides a program is ready: a successful TCP
+ * connect to 127.0.0.1, one HTTP request (method default GET; success any
+ * 2xx unless `status` says otherwise), or the captured output containing
+ * text.
+ */
+export type ReadySpec =
+  | { port: number }
+  | { endpoint: { port: number; method?: string; path: string; status?: number } }
+  | { log: string };
+
+/**
+ * @description One program under test: argv run without a shell, optional
+ * working directory and extra environment, one readiness probe, the
+ * readiness deadline (default 10 000) and the SIGTERM grace on stop
+ * (default 5 000), and the registry name (generated when omitted).
+ */
+export interface LaunchOptions {
+  cmd: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  ready?: ReadySpec;
+  timeout_ms?: number;
+  grace_ms?: number;
+  name?: string;
+}
+
+/**
+ * @description A program the instance started: its registry name, its
+ * captured output so far (both streams, arrival order, up to 1 MiB), a
+ * promise of its exit status, and an escalated stop.
+ */
+export interface LaunchedProgram {
+  readonly name?: string;
+  output(): string;
+  exited: Promise<{ code: number | null; signal: string | null }>;
+  stop(): Promise<{ code: number | null; signal: string | null }>;
+}
+
 export interface CapturedRequest {
   method: string;
   path: string;
@@ -263,6 +302,7 @@ export interface ProbesInstance {
     end: () => void;
     save: () => void;
   };
+  launch: (options: LaunchOptions) => Promise<LaunchedProgram>;
   configure: (partial: Partial<ProbesConfig>) => Promise<ProbesConfig>;
   close: () => Promise<void>;
 }

@@ -10,6 +10,7 @@ import type { ProbesConfig, ProbesInstance } from "../src/interfaces/types";
 
 const HTTP_PORT = 29101;
 const TCP_PORT = 29102;
+const WS_MOCK_PORT = 29103;
 
 const REMOVED_TOOLS = [
   "http_put",
@@ -53,6 +54,8 @@ const EXPECTED_CLEAN_ERRORS: Record<string, string> = {
 let tmpDir: string;
 let instance: ProbesInstance;
 let client: Client;
+let wsMock: ReturnType<typeof Bun.serve>;
+let wsMockMessages: string[] = [];
 
 function resultText(result: { content?: Array<{ type: string; text?: string }> }): string {
   return (result.content ?? []).map((c) => c.text ?? "").join("\n");
@@ -60,12 +63,32 @@ function resultText(result: { content?: Array<{ type: string; text?: string }> }
 
 beforeAll(async () => {
   tmpDir = mkdtempSync(join(tmpdir(), "probes-server-test-"));
+  wsMockMessages = [];
+  wsMock = Bun.serve({
+    port: WS_MOCK_PORT,
+    fetch(req, server) {
+      server.upgrade(req);
+      return undefined as unknown as Response;
+    },
+    websocket: {
+      open() {},
+      message(_ws, message) {
+        if (typeof message === "string") wsMockMessages.push(message);
+      },
+      close() {},
+    },
+  });
   const config: ProbesConfig = {
     proof: { output: join(tmpDir, "proof.md") },
     interfaces: {
       http: { server: { port: HTTP_PORT } },
       tcp: [{ name: "test_tcp", port: TCP_PORT }],
-      ws: { client: [{ name: "refusing", url: "ws://127.0.0.1:9" }] },
+      ws: {
+        client: [
+          { name: "refusing", url: "ws://127.0.0.1:9" },
+          { name: "prog_ws", url: `ws://127.0.0.1:${WS_MOCK_PORT}` },
+        ],
+      },
     },
   };
 
@@ -80,6 +103,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await client.close();
   await instance.close();
+  wsMock.stop(true);
   rmSync(tmpDir, { recursive: true, force: true });
 });
 
@@ -121,5 +145,48 @@ describe("mcp server tool surface", () => {
         expect(result.isError).toBeFalsy();
       }
     }
+  });
+
+  it("launch and stop answer through a real instance", async () => {
+    const launched = await client.callTool({
+      name: "launch",
+      arguments: { cmd: ["sleep", "30"], name: "tool_check" },
+    });
+    expect(launched.isError).toBeFalsy();
+    expect(resultText(launched)).toContain("tool_check");
+
+    const stopped = await client.callTool({ name: "stop", arguments: { name: "tool_check" } });
+    expect(stopped.isError).toBeFalsy();
+    expect(resultText(stopped)).toContain("tool_check");
+
+    const again = await client.callTool({ name: "stop", arguments: { name: "tool_check" } });
+    expect(again.isError).toBe(true);
+    expect(resultText(again)).toContain("unknown program tool_check");
+  });
+
+  it("a ws client declared for the launched program connects by name", async () => {
+    const launched = await client.callTool({
+      name: "launch",
+      arguments: { cmd: ["sleep", "30"], name: "prog_ws" },
+    });
+    expect(launched.isError).toBeFalsy();
+
+    const sent = await client.callTool({
+      name: "ws_client_send",
+      arguments: { name: "prog_ws", data: "via-launch" },
+    });
+    expect(sent.isError).toBeFalsy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(wsMockMessages).toContain("via-launch");
+
+    const stopped = await client.callTool({ name: "stop", arguments: { name: "prog_ws" } });
+    expect(stopped.isError).toBeFalsy();
+
+    const after = await client.callTool({
+      name: "ws_client_send",
+      arguments: { name: "prog_ws", data: "again" },
+    });
+    expect(after.isError).toBe(true);
+    expect(resultText(after)).toContain("unknown connection prog_ws");
   });
 });
