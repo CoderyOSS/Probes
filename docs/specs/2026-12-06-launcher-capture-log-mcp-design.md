@@ -324,3 +324,8 @@ does not register.
   usable in `ready: { port }`, so a suite never hard-codes a port. Asked
   for Dec 6, 2026, by the owner, after a port-collision flake in the
   pre-tag batch.
+- **Diagram from the live config.** A diagram of an app's interfaces,
+  generated from the live config, if we ever want one — as opposed to the
+  self-contained ASCII formatter on `feature/diagram`, whose PR #1 was
+  closed without merging on Dec 7, 2026 (branch kept as-is). Asked for
+  Dec 7, 2026, by the owner, at that closing.
